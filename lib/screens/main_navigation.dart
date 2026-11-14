@@ -6,7 +6,7 @@ import 'measurements/measurement_menu_screen.dart';
 import 'debug/debug_screen.dart';
 import 'settings/settings_screen.dart';
 import 'dashboard/dashboard_screen.dart';
-import 'r13_screens.dart';
+import 'package:flutter_application_1/r13/ui/r13_shell.dart';
 
 class MainNavigation extends StatefulWidget {
   const MainNavigation({super.key});
@@ -39,7 +39,7 @@ class _MainNavigationState extends State<MainNavigation> {
     final ble = Provider.of<BleService>(context, listen: false);
     // Safety Check: If we lose connection and are not on the dashboard, kick back to dashboard.
     // This prevents users from being stuck on screens that require active connection (like 'Measure').
-    if (!ble.isConnected && _selectedIndex != 0) {
+    if (!ble.usesR13 && !ble.isConnected && _selectedIndex != 0) {
       if (mounted) {
         setState(() {
           _selectedIndex = 0;
@@ -68,15 +68,16 @@ class _MainNavigationState extends State<MainNavigation> {
   @override
   Widget build(BuildContext context) {
     final ble = context.watch<BleService>();
+    if (ble.usesR13) return const R13Shell();
     // Pages List
     // We use an IndexStack-like approach via switching the body widget.
     // Each page corresponds to an item in the BottomNavigationBar.
     final List<Widget> pages = [
-      ble.isR13 ? const R13Home() : const DashboardScreen(),
-      ble.isR13 ? const R13Measure() : const MeasurementMenuScreen(),
-      ble.isR13 ? const R13History() : const HistoryScreen(),
+      const DashboardScreen(),
+      const MeasurementMenuScreen(),
+      const HistoryScreen(),
       const DebugScreen(),
-      ble.isR13 ? const R13Settings() : const SettingsScreen(),
+      const SettingsScreen(),
     ];
 
     return Scaffold(

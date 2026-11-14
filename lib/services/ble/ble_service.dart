@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'package:flutter_application_1/r13/r13_controller.dart';
+import 'package:flutter_application_1/r13/r13_store.dart';
 import 'dart:io';
 import 'dart:math'; // For Point
 
@@ -111,14 +113,12 @@ class BleService extends ChangeNotifier with WidgetsBindingObserver {
   String get status => _connectionManager.status;
   bool get isConnected => _connectionManager.isConnected;
   bool get isR13 => _connectionManager.isR13;
-  int? get r13HeartRate => _connectionManager.r13HeartRate;
-  int? get r13Hrv => _connectionManager.r13Hrv;
-  int? get r13Steps => _connectionManager.r13Steps;
-  int? get r13Battery => _connectionManager.r13Battery;
-  List<Map<String, dynamic>> get r13Snapshots =>
-      _connectionManager.r13Snapshots;
-  Future<void> refreshR13() => _connectionManager.refreshR13();
-  Future<void> syncR13Clock() => _connectionManager.syncR13Clock();
+  final R13Store r13Store = R13Store();
+  late final R13Controller r13 = R13Controller(r13Store);
+  bool _lastDeviceWasR13 = false;
+
+  /// True when the saved/connected ring is an R13, even while disconnected.
+  bool get usesR13 => isR13 || _lastDeviceWasR13;
   String? get currentDeviceId => _connectionManager.currentDeviceId;
 
   // Sensor Status
@@ -208,6 +208,11 @@ class BleService extends ChangeNotifier with WidgetsBindingObserver {
 
   /// Initializes the service, requesting necessary permissions and setting up listeners.
   Future<void> init() async {
+    _connectionManager.r13 = r13;
+    final prefs = await SharedPreferences.getInstance();
+    _lastDeviceWasR13 = prefs.getBool('last_device_is_r13') ?? false;
+    await r13Store.load();
+    notifyListeners();
     // Check permissions
     if (Platform.isAndroid) {
       await [
@@ -256,7 +261,12 @@ class BleService extends ChangeNotifier with WidgetsBindingObserver {
           _r13Refreshing) return;
       _r13Refreshing = true;
       try {
-        await _connectionManager.refreshR13();
+        await r13.refresh();
+        final last = r13Store.lastSync;
+        if (last == null ||
+            DateTime.now().difference(last) > const Duration(minutes: 30)) {
+          await r13.syncHistory();
+        }
       } catch (e) {
         debugPrint('R13 refresh failed: $e');
       } finally {
