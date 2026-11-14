@@ -115,6 +115,17 @@ class _R13SettingsScreenState extends State<R13SettingsScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    // Only rings that answer the sleep-switch query get a toggle;
+                    // the R13 rejects it and always tracks sleep.
+                    if (c.sleepTracking != null) ...[
+                      _toggle(
+                          Icons.nightlight_round,
+                          RC.sleep,
+                          'Sleep tracking',
+                          c.sleepTracking!,
+                          connected ? (v) => c.setSleepTracking(v) : null),
+                      const Divider(height: 28),
+                    ],
                     _toggle(
                         Icons.favorite_rounded,
                         RC.heart,
@@ -295,7 +306,7 @@ class _R13SettingsScreenState extends State<R13SettingsScreen> {
       );
 
   Widget _toggle(IconData icon, Color color, String label, bool value,
-          ValueChanged<bool> onChanged) =>
+          ValueChanged<bool>? onChanged) =>
       Row(children: [
         Icon(icon, color: color, size: 20),
         const SizedBox(width: 12),

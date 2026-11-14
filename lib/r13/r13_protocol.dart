@@ -82,6 +82,10 @@ class R13Commands {
     return _pad([0xfc, m.cmd, sub]);
   }
 
+  /// Automatic sleep tracking: null reads the current setting.
+  static List<int> sleepTracking([bool? on]) =>
+      _pad([0xfc, 0x0f, 0x65, on == null ? 0 : 1, on == true ? 1 : 0]);
+
   static List<int> measure(R13Measure type) => _pad([0xfc, 0x09, type.code]);
 
   /// weight kg, height cm, sex 0 = male / 1 = female, age, strides in cm.
@@ -173,6 +177,11 @@ class R13Battery extends R13Packet {
   final bool charging;
 }
 
+class R13SleepTracking extends R13Packet {
+  const R13SleepTracking(this.on);
+  final bool on;
+}
+
 class R13Activity extends R13Packet {
   const R13Activity(this.steps, this.distanceM, this.calories);
   final int steps;
@@ -256,6 +265,7 @@ class R13Parser {
     if (cmd == 0x0f && d[1] == 0x06) {
       return R13Battery(d[8], d[9] == 1);
     }
+    if (cmd == 0x0f && d[1] == 0x65) return R13SleepTracking(d[3] == 1);
     if (cmd == 0x03) {
       return R13Activity(
           _be(d.sublist(2, 5)), _be(d.sublist(5, 8)), _be(d.sublist(8, 11)));

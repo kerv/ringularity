@@ -23,6 +23,9 @@ class R13Controller extends ChangeNotifier {
   int? distanceM;
   int? calories;
 
+  /// Ring's automatic sleep-tracking switch, once read.
+  bool? sleepTracking;
+
   R13SyncState syncState = R13SyncState.idle;
   String syncLabel = '';
   double syncProgress = 0;
@@ -112,6 +115,9 @@ class R13Controller extends ChangeNotifier {
         }
       case R13SleepSegment():
         store.addSleep(SleepSegment(p.start, p.end, p.stage));
+      case R13SleepTracking():
+        sleepTracking = p.on;
+        debugPrint('R13 sleep tracking: ${p.on}');
       case R13MeasureStatus():
         debugPrint('R13 measure status ${p.raw}');
       case R13HistoryCount():
@@ -146,8 +152,14 @@ class R13Controller extends ChangeNotifier {
         R13Commands.autoSpo2(on: p.autoSpo2, minutes: p.autoSpo2Minutes));
   }
 
+  Future<void> setSleepTracking(bool on) async {
+    await send(R13Commands.sleepTracking(on));
+    await send(R13Commands.sleepTracking());
+  }
+
   Future<void> refresh() async {
     await send(R13Commands.battery());
+    await send(R13Commands.sleepTracking());
     await send(R13Commands.todayActivity());
     for (final m in [
       R13Metric.heartRate,
