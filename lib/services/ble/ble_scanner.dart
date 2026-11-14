@@ -4,6 +4,8 @@ import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'ble_constants.dart';
 
 class BleScanner extends ChangeNotifier {
+  StreamSubscription<List<ScanResult>>? _resultsSubscription;
+  StreamSubscription<bool>? _scanningSubscription;
   List<ScanResult> _scanResults = [];
   List<ScanResult> get scanResults => _scanResults;
 
@@ -45,24 +47,35 @@ class BleScanner extends ChangeNotifier {
       _isScanning = true;
       notifyListeners();
 
-      FlutterBluePlus.scanResults.listen((results) {
-        _scanResults = results.where((r) {
-          String name = r.device.platformName;
-          if (name.isEmpty) name = r.advertisementData.advName;
-          // Filter by name to avoid showing random BLE devices nearby
-          return BleConstants.targetDeviceNames
-              .any((target) => name.contains(target));
-        }).toList();
+      await _resultsSubscription?.cancel();
+      _resultsSubscription = FlutterBluePlus.scanResults.listen((results) {
+        _scanResults = results.toList()
+          ..sort((a, b) {
+            final aRing =
+                a.advertisementData.advName.toUpperCase().startsWith('R13');
+            final bRing =
+                b.advertisementData.advName.toUpperCase().startsWith('R13');
+            if (aRing != bRing) return aRing ? -1 : 1;
+            return b.rssi.compareTo(a.rssi);
+          });
         notifyListeners();
       });
 
-      FlutterBluePlus.isScanning.listen((scanning) {
+      await _scanningSubscription?.cancel();
+      _scanningSubscription = FlutterBluePlus.isScanning.listen((scanning) {
         _isScanning = scanning;
         notifyListeners();
       });
     } catch (e) {
       debugPrint("Scan Error: $e");
     }
+  }
+
+  @override
+  void dispose() {
+    _resultsSubscription?.cancel();
+    _scanningSubscription?.cancel();
+    super.dispose();
   }
 
   Future<void> stopScan() async {

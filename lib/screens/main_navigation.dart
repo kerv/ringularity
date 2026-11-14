@@ -6,6 +6,7 @@ import 'measurements/measurement_menu_screen.dart';
 import 'debug/debug_screen.dart';
 import 'settings/settings_screen.dart';
 import 'dashboard/dashboard_screen.dart';
+import 'r13_screens.dart';
 
 class MainNavigation extends StatefulWidget {
   const MainNavigation({super.key});
@@ -66,15 +67,16 @@ class _MainNavigationState extends State<MainNavigation> {
 
   @override
   Widget build(BuildContext context) {
+    final ble = context.watch<BleService>();
     // Pages List
     // We use an IndexStack-like approach via switching the body widget.
     // Each page corresponds to an item in the BottomNavigationBar.
     final List<Widget> pages = [
-      const DashboardScreen(),
-      const MeasurementMenuScreen(),
-      const HistoryScreen(),
+      ble.isR13 ? const R13Home() : const DashboardScreen(),
+      ble.isR13 ? const R13Measure() : const MeasurementMenuScreen(),
+      ble.isR13 ? const R13History() : const HistoryScreen(),
       const DebugScreen(),
-      const SettingsScreen(),
+      ble.isR13 ? const R13Settings() : const SettingsScreen(),
     ];
 
     return Scaffold(

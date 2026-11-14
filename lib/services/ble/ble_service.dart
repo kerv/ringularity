@@ -99,13 +99,26 @@ class BleService extends ChangeNotifier with WidgetsBindingObserver {
   bool get isScanning => _scanner.isScanning;
   List<ScanResult> get scanResults => _scanner.scanResults;
   List<BluetoothDevice> get bondedDevices => _scanner.bondedDevices;
-  Future<void> startScan() => _scanner.startScan();
+  Future<void> startScan() {
+    _manualDisconnect = false;
+    return _scanner.startScan();
+  }
+
   Future<void> stopScan() => _scanner.stopScan();
   Future<void> loadBondedDevices() => _scanner.loadBondedDevices();
 
   // Connection
   String get status => _connectionManager.status;
   bool get isConnected => _connectionManager.isConnected;
+  bool get isR13 => _connectionManager.isR13;
+  int? get r13HeartRate => _connectionManager.r13HeartRate;
+  int? get r13Hrv => _connectionManager.r13Hrv;
+  int? get r13Steps => _connectionManager.r13Steps;
+  int? get r13Battery => _connectionManager.r13Battery;
+  List<Map<String, dynamic>> get r13Snapshots =>
+      _connectionManager.r13Snapshots;
+  Future<void> refreshR13() => _connectionManager.refreshR13();
+  Future<void> syncR13Clock() => _connectionManager.syncR13Clock();
   String? get currentDeviceId => _connectionManager.currentDeviceId;
 
   // Sensor Status
@@ -159,6 +172,11 @@ class BleService extends ChangeNotifier with WidgetsBindingObserver {
 
   DateTime? _lastSyncTime;
   Timer? _periodicSyncTimer;
+  Timer? _r13ReconnectTimer;
+  Timer? _r13RefreshTimer;
+  bool _foreground = true;
+  bool _manualDisconnect = false;
+  bool _r13Refreshing = false;
   final Duration _syncInterval = const Duration(minutes: 60);
   final Duration _minSyncDelay = const Duration(minutes: 15);
 
@@ -166,6 +184,8 @@ class BleService extends ChangeNotifier with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _periodicSyncTimer?.cancel();
+    _r13ReconnectTimer?.cancel();
+    _r13RefreshTimer?.cancel();
     _scanner.removeListener(_checkAutoConnect);
     _connectionManager.dispose();
     _dataManager.dispose();
@@ -176,8 +196,13 @@ class BleService extends ChangeNotifier with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      debugPrint("App Resumed - Checking Smart Sync...");
-      triggerSmartSync();
+      _foreground = true;
+      _startR13Maintenance();
+      if (!_connectionManager.isR13) triggerSmartSync();
+    } else {
+      _foreground = false;
+      _r13ReconnectTimer?.cancel();
+      _r13RefreshTimer?.cancel();
     }
   }
 
@@ -202,13 +227,50 @@ class BleService extends ChangeNotifier with WidgetsBindingObserver {
 
     // Attempt immediate connection if device is already bonded
     _checkAutoConnect();
+    _startR13Maintenance();
+  }
+
+  void _startR13Maintenance() {
+    if (!_foreground ||
+        _manualDisconnect ||
+        _connectionManager.lastDeviceId == null) return;
+    _r13ReconnectTimer?.cancel();
+    _r13RefreshTimer?.cancel();
+    void tryScan() {
+      if (_foreground &&
+          !_manualDisconnect &&
+          !_connectionManager.isConnected &&
+          !_connectionManager.status.startsWith('Connecting') &&
+          !_scanner.isScanning) {
+        _scanner.startScan();
+      }
+    }
+
+    tryScan();
+    _r13ReconnectTimer =
+        Timer.periodic(const Duration(seconds: 30), (_) => tryScan());
+    _r13RefreshTimer = Timer.periodic(const Duration(minutes: 5), (_) async {
+      if (!_foreground ||
+          !_connectionManager.isR13 ||
+          !_connectionManager.isConnected ||
+          _r13Refreshing) return;
+      _r13Refreshing = true;
+      try {
+        await _connectionManager.refreshR13();
+      } catch (e) {
+        debugPrint('R13 refresh failed: $e');
+      } finally {
+        _r13Refreshing = false;
+      }
+    });
   }
 
   // Logic to check if we should automatically connect to a known device.
   void _checkAutoConnect() {
     // Delegate check to scanner and connection manager state
     // Don't auto-connect if already connected or connecting, or if we don't have a last known device.
-    if (_connectionManager.isConnected ||
+    if (_manualDisconnect ||
+        _connectionManager.isConnected ||
         _connectionManager.status.startsWith("Connecting") ||
         _connectionManager.lastDeviceId == null) {
       return;
@@ -248,6 +310,12 @@ class BleService extends ChangeNotifier with WidgetsBindingObserver {
       // Connect
       await _connectionManager.connectToDevice(device);
 
+      if (_connectionManager.isR13) {
+        _manualDisconnect = false;
+        _startR13Maintenance();
+        return;
+      }
+
       // Wire up Controller for sending commands
       _sensorController.sendCommand = _connectionManager.sendData;
 
@@ -265,6 +333,9 @@ class BleService extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> disconnect() async {
+    _manualDisconnect = true;
+    _r13ReconnectTimer?.cancel();
+    _r13RefreshTimer?.cancel();
     await _connectionManager.disconnect();
     _stopPeriodicSyncTimer();
     _sensorController.sendCommand = null;
@@ -290,7 +361,7 @@ class BleService extends ChangeNotifier with WidgetsBindingObserver {
 
   /// Triggers a "smart sync" which only syncs if enough time has passed since the last sync.
   Future<void> triggerSmartSync({bool force = false}) async {
-    if (!isConnected) return;
+    if (!isConnected || isR13) return;
     final now = DateTime.now();
     if (!force && _lastSyncTime != null) {
       final elapsed = now.difference(_lastSyncTime!);

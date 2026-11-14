@@ -34,10 +34,12 @@ class DashboardScreen extends StatelessWidget {
                             ? Colors.green[800]
                             : Colors.red[800]),
                     title: Text(ble.isConnected ? "Connected" : "Disconnected"),
-                    subtitle: Text(ble.isConnected
+                    subtitle: Text(ble.isR13 ? ble.status : ble.isConnected
                         ? "Battery: ${ble.batteryLevel}%"
                         : ble.status),
-                    trailing: ble.isConnected
+                    trailing: ble.isR13
+                        ? IconButton(icon: const Icon(Icons.link_off), onPressed: ble.disconnect)
+                        : ble.isConnected
                         ? IconButton(
                             icon: const Icon(Icons.refresh),
                             onPressed: ble.getBatteryLevel)
@@ -77,11 +79,16 @@ class DashboardScreen extends StatelessWidget {
                   const SizedBox(height: 10),
                 ],
 
+                if (!ble.isConnected && ble.isScanning)
+                  const Padding(
+                    padding: EdgeInsets.all(12),
+                    child: Text("Scanning for nearby Bluetooth devices..."),
+                  ),
                 // Scan Results (if not connected)
                 // Shows available devices turned up by the scanner
                 if (!ble.isConnected && ble.scanResults.isNotEmpty) ...[
                   const SizedBox(height: 10),
-                  const Text("Devices Found:",
+                  const Text("Nearby devices (strongest first):",
                       style: TextStyle(fontWeight: FontWeight.bold)),
                   Container(
                     height: 150,
@@ -109,7 +116,7 @@ class DashboardScreen extends StatelessWidget {
 
                 // 2. Metrics Grid
                 // Displays the latest sensor readings (HR, SpO2, Stress, etc.) in a grid
-                if (ble.isConnected) ...[
+                if (ble.isConnected && !ble.isR13) ...[
                   GridView.count(
                     crossAxisCount: 2,
                     shrinkWrap: true,
