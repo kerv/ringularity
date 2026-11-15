@@ -53,8 +53,24 @@ int _bcd(int n) => ((n ~/ 10) << 4) | (n % 10);
 int _fromBcd(int b) => (b >> 4) * 10 + (b & 0x0f);
 int _be(List<int> b) => b.fold(0, (v, x) => (v << 8) | (x & 0xff));
 
+/// Gesture-control modes from ECTRI's HidTouchType / BleCmd.
+enum R13Gesture {
+  shortVideo('Short videos', [0x61, 3, 1]),
+  book('Page turning', [0x61, 3, 2]),
+  camera('Camera', [0x61, 3, 7]),
+  music('Music', [0x61, 3, 10]),
+  musicControl('Music control', [0x62, 3, 9, 0, 8]);
+
+  const R13Gesture(this.label, this.body);
+  final String label;
+  final List<int> body;
+}
+
 class R13Commands {
   static List<int> battery() => _pad([0xfc, 0x0f, 0x06]);
+
+  /// Firmware version and ID (ECTRI SystemReadDeviceInfo).
+  static List<int> deviceInfo() => _pad([0xfc, 0x0f, 0x05]);
 
   /// Today's totals; flags 1=steps 2=distance 4=calories.
   static List<int> todayActivity() => _pad([0xfc, 0x03, 0x07]);
@@ -93,6 +109,16 @@ class R13Commands {
   /// Find-device alert (ECTRI WriteFindDevice). The R13 has no motor; it lights
   /// its screen.
   static List<int> findRing(bool on) => _pad([0xfc, 0x10, 0, on ? 1 : 0]);
+
+  /// Gesture control (ECTRI "HID touch", FC 5E): the ring acts as a Bluetooth
+  /// remote over its HID service once bonded. null turns it off.
+  static List<int> gestureMode(R13Gesture? mode) {
+    final body = List<int>.filled(17, 0);
+    if (mode != null) body.setAll(0, mode.body);
+    final b = [0xfc, 0x5e, ...body];
+    final sum = b.fold<int>(0, (a, x) => a + x);
+    return [...b, (-sum) & 0xff];
+  }
 
   static List<int> measure(R13Measure type) => _pad([0xfc, 0x09, type.code]);
 

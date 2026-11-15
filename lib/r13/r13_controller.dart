@@ -71,6 +71,9 @@ class R13Controller extends ChangeNotifier {
     await applySettings();
     // Also clears a camera screen ("CA") left over from a previous session.
     await cameraMode(scrollMode);
+    // Gesture (HID) mode persists in the ring and misfires; keep it off unless
+    // chosen this session.
+    await send(R13Commands.gestureMode(gestureMode));
     await refresh();
     final last = store.lastSync;
     if (last == null ||
@@ -184,12 +187,23 @@ class R13Controller extends ChangeNotifier {
     if (attached) await cameraMode(on);
   }
 
+  R13Gesture? gestureMode;
+
+  Future<void> setGestureMode(R13Gesture? mode) async {
+    gestureMode = mode;
+    notifyListeners();
+    final cmd = R13Commands.gestureMode(mode);
+    debugPrint('R13 gesture mode ${mode?.name ?? 'off'}: $cmd');
+    await send(cmd);
+  }
+
   Future<void> setSleepTracking(bool on) async {
     await send(R13Commands.sleepTracking(on));
     await send(R13Commands.sleepTracking());
   }
 
   Future<void> refresh() async {
+    await send(R13Commands.deviceInfo());
     await send(R13Commands.battery());
     await send(R13Commands.sleepTracking());
     await send(R13Commands.todayActivity());

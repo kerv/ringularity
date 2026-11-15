@@ -21,6 +21,12 @@ class _RemoteTestScreenState extends State<RemoteTestScreen> {
   final List<(DateTime, List<int>)> _log = [];
   StreamSubscription<List<int>>? _sub;
   bool _camera = false;
+  String _bond = '…';
+
+  Future<void> _refreshBond() async {
+    final b = await context.read<BleService>().ringBondState();
+    if (mounted) setState(() => _bond = b);
+  }
 
 
   static const _interesting = {
@@ -38,6 +44,7 @@ class _RemoteTestScreenState extends State<RemoteTestScreen> {
     super.initState();
     // Rebuild when the ring connects or disconnects.
     _c.addListener(_onController);
+    _refreshBond();
     _sub = context.read<BleService>().r13.rawPackets.stream.listen((d) {
       // Skip the periodic battery/clock status.
       if (d.isNotEmpty && d[0] == 0x0f && d.length > 1 && d[1] == 0x06) return;
@@ -108,6 +115,43 @@ class _RemoteTestScreenState extends State<RemoteTestScreen> {
                         : null,
                     child: const Text('Stop')),
               ]),
+            ),
+            const SectionTitle('Gesture control (HID)'),
+            RCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Bluetooth pairing: $_bond', style: Txt.small),
+                  const SizedBox(height: 8),
+                  Row(children: [
+                    FilledButton.tonal(
+                        onPressed: c.attached
+                            ? () async {
+                                await context.read<BleService>().bondRing();
+                                await _refreshBond();
+                              }
+                            : null,
+                        child: const Text('Pair as remote')),
+                    const SizedBox(width: 8),
+                    TextButton(
+                        onPressed: _refreshBond, child: const Text('Refresh')),
+                  ]),
+                  const SizedBox(height: 12),
+                  Wrap(spacing: 8, runSpacing: 8, children: [
+                    ChoiceChip(
+                        label: const Text('Off'),
+                        selected: c.gestureMode == null,
+                        onSelected:
+                            c.attached ? (_) => c.setGestureMode(null) : null),
+                    for (final g in R13Gesture.values)
+                      ChoiceChip(
+                          label: Text(g.label),
+                          selected: c.gestureMode == g,
+                          onSelected:
+                              c.attached ? (_) => c.setGestureMode(g) : null),
+                  ]),
+                ],
+              ),
             ),
             const SectionTitle('Packets from ring'),
             if (_log.isEmpty)

@@ -15,6 +15,7 @@ class BleConstants {
 
   // Device Filters
   static const List<String> targetDeviceNames = [
+    "R13",
     "R12",
     "R10",
     "R06",

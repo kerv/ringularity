@@ -342,6 +342,9 @@ class BleService extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
+  Future<void> bondRing() => _connectionManager.bond();
+  Future<String> ringBondState() => _connectionManager.bondState();
+
   Future<void> disconnect() async {
     _manualDisconnect = true;
     _r13ReconnectTimer?.cancel();

@@ -121,6 +121,19 @@ class BleConnectionManager extends ChangeNotifier {
     }
   }
 
+  /// Bond with the ring so Android connects to its HID (remote) service.
+  Future<void> bond() async {
+    final d = _connectedDevice;
+    if (d == null) return;
+    await d.createBond();
+  }
+
+  Future<String> bondState() async {
+    final d = _connectedDevice;
+    if (d == null) return 'not connected';
+    return (await d.bondState.first).name;
+  }
+
   Future<void> disconnect() async {
     if (_connectedDevice != null) {
       await _connectedDevice!.disconnect();
