@@ -13,6 +13,8 @@ import '../r13_controller.dart';
 import '../r13_protocol.dart';
 import '../r13_store.dart';
 import 'r13_theme.dart';
+import 'remote_test_screen.dart';
+import 'scroll_mode_card.dart';
 
 class R13SettingsScreen extends StatefulWidget {
   const R13SettingsScreen({super.key});
@@ -173,10 +175,18 @@ class _R13SettingsScreenState extends State<R13SettingsScreen> {
                     'Everything stays on your phone. Nothing is uploaded anywhere.',
                     style: TextStyle(fontSize: 12, color: RC.faint)),
               ),
+              const SectionTitle('Ring controls'),
+              const ScrollModeCard(),
               const SectionTitle('Advanced'),
               RCard(
                 padding: const EdgeInsets.symmetric(vertical: 6),
                 child: Column(children: [
+                  _row(
+                      Icons.touch_app_rounded,
+                      'Ring remote test',
+                      '',
+                      () => Navigator.of(context).push(MaterialPageRoute(
+                          builder: (_) => const RemoteTestScreen()))),
                   _row(
                       Icons.code_rounded,
                       'Developer tools',

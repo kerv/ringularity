@@ -61,4 +61,11 @@ void main() {
     expect(p.value, 56);
     expect(p.time, DateTime(2026, 11, 14, 10, 16, 2));
   });
+
+  test('ring camera events', () {
+    final tap = R13Parser.parse(
+        [252, 25, 0, 129, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    expect((tap as R13CameraEvent).exit, false);
+    expect(R13Commands.cameraMode(true).sublist(0, 4), [0xfc, 0x19, 0x81, 0]);
+  });
 }

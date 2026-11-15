@@ -1,0 +1,125 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
+import 'package:provider/provider.dart';
+
+import '../../services/ble/ble_service.dart';
+import 'r13_theme.dart';
+
+/// Shows packets the ring sends on its own, to find tap/gesture events that
+/// could drive phone actions (camera shutter, music keys, find phone).
+class RemoteTestScreen extends StatefulWidget {
+  const RemoteTestScreen({super.key});
+
+  @override
+  State<RemoteTestScreen> createState() => _RemoteTestScreenState();
+}
+
+class _RemoteTestScreenState extends State<RemoteTestScreen> {
+  final List<(DateTime, List<int>)> _log = [];
+  StreamSubscription<List<int>>? _sub;
+  bool _camera = false;
+
+  static const _interesting = {
+    0x19: 'camera',
+    0x99: 'camera (error)',
+    0x3c: 'music key',
+    0x10: 'find phone',
+  };
+
+  @override
+  void initState() {
+    super.initState();
+    _sub = context.read<BleService>().r13.rawPackets.stream.listen((d) {
+      // Skip the periodic battery/clock status.
+      if (d.isNotEmpty && d[0] == 0x0f && d.length > 1 && d[1] == 0x06) return;
+      setState(() => _log.insert(0, (DateTime.now(), d)));
+    });
+  }
+
+  @override
+  void dispose() {
+    _sub?.cancel();
+    if (_camera) context.read<BleService>().r13.cameraMode(false);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.watch<BleService>().r13;
+    return Theme(
+      data: r13Theme(),
+      child: Scaffold(
+        backgroundColor: RC.bg,
+        appBar: AppBar(
+          backgroundColor: Colors.transparent,
+          surfaceTintColor: Colors.transparent,
+          title: const Text('Ring remote test'),
+          actions: [
+            IconButton(
+                onPressed: () => setState(_log.clear),
+                icon: const Icon(Icons.delete_sweep_rounded)),
+          ],
+        ),
+        body: ListView(
+          padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
+          children: [
+            const Text(
+                'Turn on camera mode, then tap, double-tap and swipe the ring. '
+                'Anything the ring sends shows up below.',
+                style: Txt.small),
+            const SizedBox(height: 16),
+            RCard(
+              child: SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Camera remote mode', style: Txt.body),
+                subtitle: Text(c.attached ? 'FC 19' : 'Ring not connected',
+                    style: Txt.small),
+                value: _camera,
+                onChanged: c.attached
+                    ? (v) {
+                        setState(() => _camera = v);
+                        c.cameraMode(v);
+                      }
+                    : null,
+              ),
+            ),
+            const SectionTitle('Packets from ring'),
+            if (_log.isEmpty)
+              const RCard(child: Text('Nothing yet.', style: Txt.small)),
+            for (final (t, d) in _log)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: RCard(
+                  padding: const EdgeInsets.all(12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                          '${DateFormat.Hms().format(t)}'
+                          '${_interesting[d.first] != null ? '  ·  ${_interesting[d.first]}' : ''}',
+                          style: Txt.small.copyWith(
+                              color: _interesting.containsKey(d.first)
+                                  ? RC.readiness
+                                  : RC.muted)),
+                      const SizedBox(height: 4),
+                      Text(
+                          d
+                              .map((b) =>
+                                  b.toRadixString(16).padLeft(2, '0'))
+                              .join(' '),
+                          style: const TextStyle(
+                              fontFamily: 'monospace',
+                              fontSize: 12,
+                              color: RC.text)),
+                    ],
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}

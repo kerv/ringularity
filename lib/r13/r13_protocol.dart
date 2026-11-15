@@ -86,6 +86,10 @@ class R13Commands {
   static List<int> sleepTracking([bool? on]) =>
       _pad([0xfc, 0x0f, 0x65, on == null ? 0 : 1, on == true ? 1 : 0]);
 
+  /// Camera-remote mode (ECTRI `FC 19`): the ring may send shutter events.
+  static List<int> cameraMode(bool enter) =>
+      _pad([0xfc, 0x19, enter ? 0x81 : 0x80, 0]);
+
   static List<int> measure(R13Measure type) => _pad([0xfc, 0x09, type.code]);
 
   /// weight kg, height cm, sex 0 = male / 1 = female, age, strides in cm.
@@ -241,6 +245,12 @@ class R13MeasureStatus extends R13Packet {
   final List<int> raw;
 }
 
+/// Ring-initiated camera event: a shutter tap, or the ring leaving camera mode.
+class R13CameraEvent extends R13Packet {
+  const R13CameraEvent({required this.exit});
+  final bool exit;
+}
+
 class R13Unknown extends R13Packet {
   const R13Unknown(this.raw);
   final List<int> raw;
@@ -271,6 +281,11 @@ class R13Parser {
           _be(d.sublist(2, 5)), _be(d.sublist(5, 8)), _be(d.sublist(8, 11)));
     }
     if (cmd == 0x09) return R13MeasureStatus(d);
+    // The ring sends FC 19 itself: 00 81 = shutter tap, 80 = left camera mode.
+    if (cmd == 0xfc && d[1] == 0x19) {
+      if (d[2] == 0x80) return const R13CameraEvent(exit: true);
+      if (d[3] == 0x81) return const R13CameraEvent(exit: false);
+    }
 
     final metric = R13Metric.fromCmd(cmd);
     if (metric == null) return R13Unknown(d);

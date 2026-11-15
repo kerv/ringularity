@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import 'r13_protocol.dart';
+import 'ring_scroll.dart';
 import 'r13_store.dart';
 
 typedef R13Writer = Future<void> Function(List<int> bytes);
@@ -26,6 +27,11 @@ class R13Controller extends ChangeNotifier {
   /// Ring's automatic sleep-tracking switch, once read.
   bool? sleepTracking;
 
+  /// Scroll mode: ring taps swipe the phone screen to the next item.
+  bool scrollMode = false;
+  int scrollTaps = 0;
+  DateTime _lastTap = DateTime(0);
+
   R13SyncState syncState = R13SyncState.idle;
   String syncLabel = '';
   double syncProgress = 0;
@@ -42,6 +48,9 @@ class R13Controller extends ChangeNotifier {
   static const measureDuration = Duration(seconds: 50);
 
   final _packets = StreamController<R13Packet>.broadcast();
+
+  /// Every raw notification, for the remote-control sniffer.
+  final rawPackets = StreamController<List<int>>.broadcast();
   Future<void> _queue = Future.value();
 
   void attach(R13Writer writer) {
@@ -60,6 +69,8 @@ class R13Controller extends ChangeNotifier {
   Future<void> _onConnected() async {
     await syncClock();
     await applySettings();
+    // Also clears a camera screen ("CA") left over from a previous session.
+    await cameraMode(scrollMode);
     await refresh();
     final last = store.lastSync;
     if (last == null ||
@@ -84,6 +95,7 @@ class R13Controller extends ChangeNotifier {
   }
 
   void handle(List<int> data) {
+    rawPackets.add(List.of(data));
     final p = R13Parser.parse(data);
     switch (p) {
       case R13Battery():
@@ -118,6 +130,17 @@ class R13Controller extends ChangeNotifier {
       case R13SleepTracking():
         sleepTracking = p.on;
         debugPrint('R13 sleep tracking: ${p.on}');
+      case R13CameraEvent():
+        if (p.exit) {
+          if (scrollMode) unawaited(cameraMode(true));
+        } else if (scrollMode) {
+          final now = DateTime.now();
+          if (now.difference(_lastTap) > const Duration(milliseconds: 400)) {
+            _lastTap = now;
+            scrollTaps++;
+            unawaited(RingScroll.swipe(next: true));
+          }
+        }
       case R13MeasureStatus():
         debugPrint('R13 measure status ${p.raw}');
       case R13HistoryCount():
@@ -150,6 +173,15 @@ class R13Controller extends ChangeNotifier {
         R13Commands.autoHeartRate(on: p.autoHr, minutes: p.autoHrMinutes));
     await send(
         R13Commands.autoSpo2(on: p.autoSpo2, minutes: p.autoSpo2Minutes));
+  }
+
+  Future<void> cameraMode(bool enter) => send(R13Commands.cameraMode(enter));
+
+  Future<void> setScrollMode(bool on) async {
+    scrollMode = on;
+    scrollTaps = 0;
+    notifyListeners();
+    if (attached) await cameraMode(on);
   }
 
   Future<void> setSleepTracking(bool on) async {
