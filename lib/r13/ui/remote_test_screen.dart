@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
 import '../../services/ble/ble_service.dart';
+import '../r13_protocol.dart';
 import 'r13_theme.dart';
 
 /// Shows packets the ring sends on its own, to find tap/gesture events that
@@ -21,6 +22,7 @@ class _RemoteTestScreenState extends State<RemoteTestScreen> {
   StreamSubscription<List<int>>? _sub;
   bool _camera = false;
 
+
   static const _interesting = {
     0x19: 'camera',
     0x99: 'camera (error)',
@@ -28,9 +30,14 @@ class _RemoteTestScreenState extends State<RemoteTestScreen> {
     0x10: 'find phone',
   };
 
+  late final _c = context.read<BleService>().r13;
+  void _onController() => setState(() {});
+
   @override
   void initState() {
     super.initState();
+    // Rebuild when the ring connects or disconnects.
+    _c.addListener(_onController);
     _sub = context.read<BleService>().r13.rawPackets.stream.listen((d) {
       // Skip the periodic battery/clock status.
       if (d.isNotEmpty && d[0] == 0x0f && d.length > 1 && d[1] == 0x06) return;
@@ -40,6 +47,7 @@ class _RemoteTestScreenState extends State<RemoteTestScreen> {
 
   @override
   void dispose() {
+    _c.removeListener(_onController);
     _sub?.cancel();
     if (_camera) context.read<BleService>().r13.cameraMode(false);
     super.dispose();
@@ -84,6 +92,22 @@ class _RemoteTestScreenState extends State<RemoteTestScreen> {
                       }
                     : null,
               ),
+            ),
+            const SizedBox(height: 12),
+            RCard(
+              child: Row(children: [
+                const Expanded(child: Text('Light up ring', style: Txt.body)),
+                TextButton(
+                    onPressed: c.attached
+                        ? () => c.send(R13Commands.findRing(true))
+                        : null,
+                    child: const Text('Start')),
+                TextButton(
+                    onPressed: c.attached
+                        ? () => c.send(R13Commands.findRing(false))
+                        : null,
+                    child: const Text('Stop')),
+              ]),
             ),
             const SectionTitle('Packets from ring'),
             if (_log.isEmpty)

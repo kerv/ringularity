@@ -90,6 +90,10 @@ class R13Commands {
   static List<int> cameraMode(bool enter) =>
       _pad([0xfc, 0x19, enter ? 0x81 : 0x80, 0]);
 
+  /// Find-device alert (ECTRI WriteFindDevice). The R13 has no motor; it lights
+  /// its screen.
+  static List<int> findRing(bool on) => _pad([0xfc, 0x10, 0, on ? 1 : 0]);
+
   static List<int> measure(R13Measure type) => _pad([0xfc, 0x09, type.code]);
 
   /// weight kg, height cm, sex 0 = male / 1 = female, age, strides in cm.
