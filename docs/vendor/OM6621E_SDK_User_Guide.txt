@@ -1,0 +1,3682 @@
+OM6621E SDK User Guide
+
+OM6621E_SDK User Guide
+V1.2
+
+Datasheet
+
+www.onmicro.com.cn
+
+OM6621E SDK User Guide
+
+Table of Contents
+
+Table of Contents .................................................................................................................. 2
+Version History ...................................................................................................................... 5
+1 OM6621E Overview ...........................................................................................................6
+2 Function ............................................................................................................................. 7
+2.1 Introduction .............................................................................................................. 7
+2.2 Features ...................................................................................................................7
+3 Getting Started ...................................................................................................................9
+3.1 Prerequisites ............................................................................................................9
+3.2 Environment Setup ................................................................................................10
+4 User Guide ....................................................................................................................... 15
+4.1 Architecture ............................................................................................................15
+4.2 Bootloader ............................................................................................................. 20
+4.3 Working Mode ....................................................................................................... 29
+4.4 Application ............................................................................................................. 29
+4.5 Memory ..................................................................................................................31
+4.6 Interrupt ................................................................................................................. 40
+4.7 Power Manage ...................................................................................................... 42
+4.8 Direct Test Mode ....................................................................................................46
+4.9 FAQ ........................................................................................................................49
+
+www.onmicro.com.cn
+
+2/50
+
+OM6621E SDK User Guide
+Figure 3.1 Keil .................................................................................................................... 9
+Figure 3.2 Environment ....................................................................................................10
+Figure 3.3 Keil Setting ...................................................................................................... 11
+Figure 3.4 Keil Debugging Setting ................................................................................... 12
+Figure 3.5 Flash Algo Applied .......................................................................................... 13
+Figure 3.6 Compile ...........................................................................................................13
+Figure 3.7 Download ........................................................................................................ 14
+Figure 4.1 OM6621E Hardware Architecture .................................................................. 15
+Figure 4.2 OM6621E Software Architecture ....................................................................16
+Figure 4.3 OM6621E Bootloader Flow ............................................................................ 20
+Figure 4.4 OM6621E ISP Mode .......................................................................................21
+Figure 4.5 OM6621E BOOT Mode .................................................................................. 22
+Figure 4.6 Inline umlgraph ............................................................................................. 23
+Figure 4.7 DFU_1: select file ........................................................................................... 25
+Figure 4.8 DFU_2: select device ..................................................................................... 26
+Figure 4.9 DFU_3: uploading ...........................................................................................27
+Figure 4.10 DFU_4: OTA finished ....................................................................................28
+Figure 4.11 SoC Mode ..................................................................................................... 29
+Figure 4.12 ble_app_simple_server Sample Project ...................................................... 30
+Figure 4.13 External SPI Flash Pin Configurations .........................................................34
+Figure 4.14 System Scheduler and Power Manager Flow ............................................. 45
+Figure 4.15 Test Framework Through 2-wire UART Interface ........................................ 46
+Figure 4.16 Setting of UART Parameters ........................................................................47
+Figure 4.17 Transmitter Test MSC ................................................................................... 47
+Figure 4.18 Receiver Test MSC .......................................................................................48
+
+www.onmicro.com.cn
+
+3/50
+
+OM6621E SDK User Guide
+Table 4.1 File Structure .................................................................................................... 17
+Table 4.2 Useful function ..................................................................................................17
+Table 4.3 Soft timer .......................................................................................................... 19
+Table 4.4 SDK .................................................................................................................. 30
+Table 4.5 External SPI Flash Pin Description ..................................................................34
+Table 4.6 Status Register Bitmap .................................................................................... 36
+Table 4.7 Status Register Configure Description ............................................................ 37
+Table 4.8 Interrupt Vector Table ....................................................................................... 42
+Table 4.9 The Difference Between the Six Modes of OM6621E .....................................42
+Table 4.10 How to enter the different power modes ........................................................43
+Table 4.11 The Minimum Requested Power Mode ......................................................... 43
+
+www.onmicro.com.cn
+
+4/50
+
+OM6621E SDK User Guide
+
+Version History
+
+Version
+
+Revision
+
+Date
+
+Author
+
+Reviewer
+
+V1.0
+
+V1.1
+
+V1.2
+
+Initial version
+
+2023/02/01
+
+Update the FAQ description
+
+2023/02/22
+
+Update the company logo
+
+2023/02/23
+
+Zhuj
+
+Zhuj
+
+Zhuj
+
+www.onmicro.com.cn
+
+5/50
+
+OM6621E SDK User Guide
+
+1 OM6621E Overview
+
+This document specifies the OM6621EM Bluetooth Low Energy (BLE) technical details
+which the software developers need to know. OM6621EM BLE solution offers a complete
+Software Development Kit (SDK) to develop various single mode BLE applications. This
+document serves as a guide for the users to develop application program based on.
+
+See Getting Started for instructions on how to work with OM6621EM.
+
+www.onmicro.com.cn
+
+6/50
+
+OM6621E SDK User Guide
+
+2
+
+Function
+
+2.1
+
+Introduction
+
+OM6621EM is a power-optimized true system-on-chip (SoC) solution for both Bluetooth
+low energy and proprietary 2.4-GHz applications. It integrates a high performance and low
+IO extension.
+power RF transceiver with Bluetooth base-band and rich peripheral
+OM6621EM also integrates a power management
+to provide high-efficient power
+management. It targets 2.4-GHz Bluetooth low energy systems, proprietary 2.4-GHz
+systems, Human-Interface Devices (keyboard, mouse, and remote control), sports and
+leisure equipment, data pass through applications, mobile phone accessories and
+consumer electronics.
+
+The chip integrates up to 64MHz high-performance MCU, DMA, GPIO, SPI, UART, Timer,
+Watchdog, Key-board controller, supports 32MHz external crystal, 12 bit ADC.
+
+OM6621EM integrates on chip 256-bit EFUSE, to deploy more secure applications. On
+chip SFLASH MCU development and JTAG software upgrade.
+
+2.2 Features
+
+•
+
+•
+
+•
+
+•
+
+•
+
+-97dBm sensitivity @ 1Mbps GFSK
+-94dBm sensitivity @ 2Mbps GFSK
+TX Power -20 to +7dBm
+AGC (Auto Gain Control)
+RSSI (1dB Resolution)
+
+RF transceiver
+•
+•
+•
+•
+•
+CPU
+•
+
+ARM® Cortex™-M4, max 64MHz
+
+• Memory
+
+EFUSE: 256-bit
+SRAM: 40KB
+Serial Flash: 4Mb
+I-Cache RAM: 4KB
+
+•
+•
+•
+•
+Clocks
+•
+Link Controller
+•
+•
+Power Management
+•
+
+32MHz crystal, 32MHz RC, 32KHz RC
+
+BT 5.1 LE PHY, link controller
+Proprietary 2.4-GHz link controller
+
+Single power supply voltage: 1.8V ~ 3.6V
+
+www.onmicro.com.cn
+
+7/50
+
+OM6621E SDK User Guide
+
+4.9mA peak current in RX
+4.9mA peak current in TX (0dBm)
+2.9uA in sleep mode (with 40K RAM retention, 32KHz RC)
+Integrated DCDC BUCK Converter
+
+Compliant with BLE version 5.1
+Supported data rates: 1Mbps, 2Mbps
+Supports mesh network
+Sample applications and profiles
+Supports OTA
+SWD interface
+
+Up to 23 General Purpose I/O pins
+4 x DMA
+2 x UART
+1 x I2S interface
+1 x I2C interface
+QSPI Flash Controller
+2 x 32-bit Advanced Timer
+1 x 16-bit PWM Timer
+
+•
+•
+•
+•
+Software
+•
+•
+•
+•
+•
+•
+Peripherals
+•
+•
+•
+•
+•
+•
+•
+•
+• Watchdog
+•
+
+•
+
+•
+•
+•
+Security
+•
+
+•
+
+•
+
+•
+
+•
+
+8 channel single-end max 12-bit GPADC, up to 500Ksps (precision and sample
+rate can be configured)
+Audio ADC
+•
+•
+•
+1 x DMIC (Digital Mic)
+1 x AMIC (Analog Mic)
+Embedded IR Transmitter and Receiver
+
+16-bit ADC
+support PDM, IIS
+SNR 93dB (A-weighted)
+
+AES HW encryption (Integrated in the Bluetooth module)
+Support AES-128 key
+•
+•
+Support encryption mode
+HW Random Number Generator
+
+•
+Package and Work Environment
+•
+•
+
+OM6621EM: 32-pin 4x4mm QFN32
+-40 ℃ ~ +85 ℃
+
+www.onmicro.com.cn
+
+8/50
+
+OM6621E SDK User Guide
+
+3 Getting Started
+
+3.1 Prerequisites
+
+The following software and hardware will be needed during the development:
+•
+•
+•
+•
+
+Keil MDK-ARM Lite V5.31 or later
+J-Link Software V5.02d or later
+OM6621E SDK
+EVB Kit
+
+3.1.1 Keil
+
+All applications in the SDK can be compiled and used with Keil Microcontroller
+Development Kit(MDK). So before starting software development, Keil should be obtained
+and installed correctly by users themselves, please visit www.keil.com for more
+information.
+
+Tool chain version as below is used by Onmicro, and this version or higher is suggested to
+be used to avoid any compatible issue between the ROM executable programs and user
+applications.
+
+Figure 3.1 Keil
+
+www.onmicro.com.cn
+
+9/50
+
+OM6621E SDK User Guide
+
+3.1.2 J-Link
+
+J-Link is another prerequisite if more comprehensive debug method is desired besides the
+logging mechanism. For installing the SEGGER J-Link software, visit www.segger.com to
+download related software and documentation.
+
+The driver should be correctly installed for the device to use the J-Link debugger with Keil
+MDK.
+
+3.1.3 SDK
+
+The SDK includes sample projects, documentation, and essential tools.
+
+3.1.4 EVB Kit
+
+The EVB is designed to contain necessary hardware to evaluate, develop and debug user
+applications for OM6621E.
+
+3.2 Environment Setup
+
+The relationship between the hardware part and software component show as follow. The
+application developed with Keil could be downloaded into OM6621E EVB via J-Link, and
+debug via SWD interface.
+
+Figure 3.2 Environment
+
+3.2.1 Install SDK
+
+The compressed SDK package can be got from FAE and the Keil plugin should be
+installed.
+
+www.onmicro.com.cn
+
+10/50
+
+OM6621E SDK User Guide
+
+3.2.2 Develop
+
+There are many examples in the directory "sdk/examples".
+
+3.2.2.1 Develop with KEIL
+
+•
+•
+•
+
+•
+•
+
+Use KEIL to open one demo project.
+Compile the project.
+Debug application. User can use all Keil debug function to debug the application,
+such as breakpoint, memory window, single step, and so on.
+Download application to OM6621E flash.
+Reset chip to run the application.
+
+3.2.3 Keil Setting
+
+A brief description of setting of Debugger and Flash Download Algorithm in Keil is given
+below:
+(1) Use Keil to open one demo project.
+
+(2) Click
+in toolbar, or navigate to Project--->Options for Target…in the menu, and
+then click Debug Tab page. Select J-LINK/J-TRACE Cortex, and then click on “Settings”
+(Figure 3.3):
+
+Figure 3.3 Keil Setting
+
+www.onmicro.com.cn
+
+11/50
+
+OM6621E SDK User Guide
+(3) Select SW for J-Link Port. If hardware is connected properly, CPU will be recognized
+in SW Device list.
+
+Figure 3.4 Keil Debugging Setting
+
+www.onmicro.com.cn
+
+12/50
+
+OM6621E SDK User Guide
+(4) Click “Flash Download” page to delete original Programming Algorithm (if any), and
+then click “Add” to add HS6621C 512KB Flash (Figure 3.5).
+
+Figure 3.5 Flash Algo Applied
+
+(5) Compile the project by clicking “Build” icon in Keil. After fixing compiling and link error
+if any, user application could be downloaded into OM6621E for further verification and
+debug.
+
+Figure 3.6 Compile
+
+www.onmicro.com.cn
+
+13/50
+
+OM6621E SDK User Guide
+(6) If flash algorithm has been successfully set up, download option in Keil could be used
+
+by clicking “download” icon
+
+. During download procedure, no error message is
+
+supposed to happen. After application image has been download successfully to the
+OM6621E, user can reset OM6621E to run user’s application. And in debug analyzer tool,
+user can check whether application run as expected by log messages.
+
+Figure 3.7 Download
+
+(7) J-Link also can be used to debug and trace application on OM6621E by clicking
+
+“Debug” icon
+
+.
+
+www.onmicro.com.cn
+
+14/50
+
+OM6621E SDK User Guide
+
+4 User Guide
+
+4.1 Architecture
+
+4.1.1 Hardware Architecture
+
+OM6621E is an Ultra Low Power SoC (System-on-Chip) solution designed for Bluetooth
+Low Energy 5.0, which combines an ARM Cortex-M4 processor, 40KB SRAM, 256KB
+(may more larger) sFlash, 2.4-GHz RF transceiver and a full range of peripherals.
+
+Figure 4.1 OM6621E Hardware Architecture
+
+www.onmicro.com.cn
+
+15/50
+
+OM6621E SDK User Guide
+
+4.1.2 Software Architecture
+
+The software platform consists of two main parts: Firmware and Application project. All
+codes should be executed from internal SRAM、ROM. The code executed in the ROM or
+is called Firmware. The code executed in the SRAM is called Application project. The
+FLASH can be used to store the application program and the user data which should be
+saved when system is power-down.
+
+Figure 4.2 OM6621E Software Architecture
+
+4.1.3 Operating System
+
+OM6621E is an small and efficient event-driven Operating System, offering the following
+features:
+Event functionality used to defer actions
+•
+•
+Timer functionality
+• Memory management
+Simple power manage
+•
+Helpful function and macro
+•
+
+4.1.3.1 File Structure
+
+These files and functions are prefixed with "co_" and placed in the include/stack folder.
+
+File
+co_evt.h,co_sche.h
+
+Description
+Event-driven scheduler
+
+co_timer.h
+
+co_power.h
+
+Soft timer that is based on hardware 32k timer
+
+Simple power management
+
+co_fifo.h,co_list.h,co_q.h Basic C structure: fifo, list, queue
+
+co_fault.h
+
+Software fault handling (CPU register R0 is fault reason in
+
+www.onmicro.com.cn
+
+16/50
+
+OM6621E SDK User Guide
+
+SoftFault_Handler)
+
+co_mem.h
+
+co_time.h
+
+co_delay.h
+
+Memory management (It is used by BLE stack and its size is
+Heap_Size which is defined in startup_xxx.s file)
+
+System time that is based on hardware 32k timer
+
+Some block delay helper functions Generated by Doxygen
+
+co_util.h, co_debug.h
+
+Some helpful function and macro.
+
+Table 4.1 File Structure
+
+4.1.3.2 Event-driven Scheduler
+
+Overview
+The scheduler is called in the main loop of the background.
+In background loop, the Kernel checks if the event field is non-null, and executes the
+event handlers for which the corresponding event bit is set
+The scheduler main loop function is co_sche() which is called in main().
+
+Priority Management
+The scheduler checks the event field and gets the one with the highest priority. The
+function below is in charge of finding the event marked with the highest priority set:
+co_clz(field);
+
+The event priority depends on its position within the bit field (highest positions have
+highest priority). The position is defined outside of the kernel source code.
+
+Useful Function
+
+Function
+
+Description
+
+co_evt_set
+
+Set event, Can be called in an interrupt to delay processing something.
+
+co_evt_clear
+
+Clear event.
+
+co_evt_register Register even callback which is called in main loop (co_sche) with a
+
+non-interrupting context
+
+Table 4.2 Useful function
+
+Scheduler Source Code
+void co_evt_set(co_evt_t mask)
+{
+
+CO_DISABLE_IRQ();
+co_evt_env.evt |= mask;
+CO_RESTORE_IRQ();
+
+}
+
+www.onmicro.com.cn
+
+17/50
+
+OM6621E SDK User Guide
+void co_evt_clear(co_evt_t mask)
+{
+
+CO_DISABLE_IRQ();
+co_evt_env.evt &= ~mask;
+CO_RESTORE_IRQ();
+
+}
+
+bool co_evt_register(co_evt_t mask, co_evt_callback_t callback)
+{
+
+int evt_index;
+if(mask == 0)
+return false;
+evt_index = co_ctz(mask);
+co_evt_env.evt_cb[evt_index] = callback;
+return true;
+
+}
+
+void co_evt_sche(void)
+{
+
+co_evt_t evt;
+int evt_index;
+CO_DISABLE_IRQ()
+evt = co_evt_env.evt;
+CO_RESTORE_IRQ();
+while(evt)
+{
+
+evt_index = co_ctz(evt);
+if(co_evt_env.evt_cb[evt_index])
+co_evt_env.evt_cb[evt_index]();
+CO_DISABLE_IRQ()
+evt = co_evt_env.evt;
+CO_RESTORE_IRQ();
+
+}
+
+}
+
+void co_sche(void)
+{
+
+while(1)
+{
+
+co_evt_sche();
+co_power_manage(); // **
+
+}
+
+}
+(**) About co_power_manage(), please reference Power Manage.
+
+www.onmicro.com.cn
+
+18/50
+
+OM6621E SDK User Guide
+Example Code
+// CO_EVT_USER(1) event handler (In co_sche and non-interrupting context)
+static void user_event_1_handler(void)
+{
+
+// Clear event
+co_evt_clear(CO_EVT_USER(1));
+// do something
+......
+
+}
+
+// GPIO IRQ handler (interrupting context)
+static void my_gpio_handler (void)
+{
+
+// Trigger event callback to delay process
+co_evt_set(CO_EVT_USER(1));
+
+}
+
+int main(void)
+{
+
+......
+// GPIO input init
+gpio_set_direction(BITMASK(10), GPIO_INPUT);
+gpio_set_interrupt(BITMASK(10), GPIO_BOTH_EDGE);
+gpio_set_interrupt_callback(my_gpio_handler);
+......
+// Register CO_EVT_USER(1) event
+co_evt_register(CO_EVT_USER(1), user_event_1_handler);
+......
+co_sche();
+
+}
+
+4.1.3.3 Soft Timer
+
+Overview
+The implementation of the soft timer is similar to the soft timer in RTOS. It is based on
+hardware 32k timer, so it can run in sleep.
+
+Useful Function
+
+Function
+
+co_timer_set
+
+co_timer_del
+
+Description
+
+Create a thread safety soft timer
+
+Delete a thread safety soft timer
+
+Table 4.3 Soft timer
+
+www.onmicro.com.cn
+
+19/50
+
+OM6621E SDK User Guide
+
+4.2 Bootloader
+
+The OM6621E contains a tiny bootloader which is capable of:
+•
+
+Downloading an application via UART/BLE and programming the application image
+to the flash.
+Downloading an application to internal SRAM via UART/BLE and executing the
+application directly.
+Loading an application located in Flash to internal SRAM and executing the
+application.
+Execute an application located in Flash directly.
+
+•
+
+•
+
+•
+
+OM6621E bootloader flow show as follow:
+
+Figure 4.3 OM6621E Bootloader Flow
+
+www.onmicro.com.cn
+
+20/50
+
+OM6621E SDK User Guide
+
+4.2.1 Bootloader Flow
+
+The GPIO4 is known as BOOT PIN. BOOT PIN can force OM6621E into ISP mode.
+
+The IO of external-flash is:
+
+CS = IO7
+CLK = IO9
+
+•
+•
+• MISO = IO2
+• MOSI = IO8
+
+OM6621E almost contains internal flash, so most application scenarios do not boot from
+
+external flash.
+
+The application's VECTOR_TABLE[10] (defined in startup_xxx.s) is "App Run on SRAM"
+
+or "App Run on Flash" flag, If VECTOR_TABLE[10] == 0x46533252, app will run on
+
+FLASH directly, otherwise bootloader load FLASH app to SRAM and jump to SRAM.
+
+4.2.2 ISP and BOOT Mode
+
+There are two modes in bootloader: ISP mode and BOOT mode.
+ISP Mode is used for burning application to sFlash or SRAM.
+•
+BOOT Mode is used for loading application from sFlash to internal SRAM or
+•
+executing flash application directly.
+
+When OM6621E power on or reset, the bootloader will check the boot pin. If the boot pin
+is LOW level, OM6621E will be running in ISP mode. If the boot pin is HIGH level and
+sflash has a valid application, OM6621E will come into BOOT mode, otherwise BURN
+mode is running.
+
+Figure 4.4 OM6621E ISP Mode
+
+•
+•
+
+Branch 1: Bootloader burns application image to FLASH.
+Branch 2: Bootloader burns application image to SRAM.
+
+www.onmicro.com.cn
+
+21/50
+
+OM6621E SDK User Guide
+
+Figure 4.5 OM6621E BOOT Mode
+
+4.2.3 Read and Write Protection(Lock SWD)
+
+•
+
+•
+
+If the customer does not set the write protection of Flash: After setting read and write
+protection (lock SWD) through ISP, you can unlock read and write protection (also
+unlock SWD) through ISP, and the unlock method is to erase all flash (keep the CPFT
+calibration area);
+If the customer sets the write protection of Flash: After setting the read and write
+protection (lock SWD) through the ISP, it can no longer be unlocked by the ISP. In this
+case, the upgrade can only be performed through OTA (or other custom upgrade
+methods of customers).
+
+4.2.4 BLE OTA
+
+This article introduces the principle and usage of the OTA function.
+
+4.2.4.1 Principle of OTA
+
+The program flashing the new firmware to the program backup area of the flash through
+Bluetooth, restarts the device after completing the transmission and verification, and the
+bootloader copies the new firmware in the backup area to the designated area and runs
+the new firmware In addition, the OTA also supports overwriting data in any position of the
+configuration file or flash.
+
+www.onmicro.com.cn
+
+22/50
+
+OM6621E SDK User Guide
+
+Figure 4.6 Inline umlgraph
+
+4.2.4.2 Generation of OTA Upgrade Package
+
+After the program is compiled to generate a bin file, use the CreateFwTool.exe tool to
+generate an upgrade package for the upgrade tool to upgrade.
+
+4.2.4.3 DFU Function Configuration in Project Code
+
+To use the OTA function, you need to add the Bluetooth profile onmicro_dfu to the source
+
+code If necessary, you can manually configure onmicro_dfu_config.h to specify the
+
+address range of the program backup area.
+
+4.2.4.4 CreateFwTool Tool Introduction
+
+The CreateFwTool tool is used to convert the bin file into an upgrade package, and all
+functions can be viewed with the CreateFwTool.exe –help command
+Usage: CreateFwTool [OPTION...] [keygen|pack|stick] ...
+Pack image or generate private/public key.
+# Generate private/public key : CreateFwTool.exe keygen
+or
+# Generate public key from private key : CreateFwTool.exe keygen "filename"
+or
+# Generate DFU packet: CreateFwTool.exe pack [image info]xN
+[image info] : [filename type(non-RAW) version]
+[image info] : [filename type(RAW) nvds_itf address]
+-d, --dummy_reset[=file size] Add dummy image for reseting device
+-m, --manual_app_version Set app version manually instead of reading from image
+-o, --output=filename Output filename(default:OmFwYYmmddHHMM.zip)
+-s, --signature=key file Signture with the private key
+-v, --vrom_app=idx Specify the index value used by the VROM application
+-h, --help give this help list
+
+www.onmicro.com.cn
+
+23/50
+
+OM6621E SDK User Guide
+Example:
+•
+
+CreateFwTool.exe pack app.bin APP 0x0001
+
+Generate DFU packet. (app only):
+•
+Generate DFU packet. (app and raw.bin):
+•
+Generate DFU packet. (app only with signature):
+•
+
+•
+
+•
+
+CreateFwTool.exe pack app.bin APP 0x0001 -s priv_key.hex
+
+CreateFwTool.exe pack app.bin APP 0x0001 raw.bin RAW 0x0001 0x20000
+
+4.2.4.5 OTA Package Generation
+
+'firmware.bin'
+
+'pack' means to generate an upgrade package,
+
+If the name of the bin file is firmware.bin, you can use the following command to convert
+the bin file into an upgrade package.
+CreateFwTool.exe pack firmware.bin APP 0x6621E100 -o OmFw6621E.zip
+Among them,
+is the
+firmware bin file, 'APP' specifies that the object of the upgrade is the main program of the
+device, '0x6621E100' means the version number of the APP, which is customized by the
+user, the '-o' parameter is used to specify the output file name, and finally Generate the
+upgrade package file "OmFw6621E.zip"
+After running successfully, the console outputs the following text
+•
+•
+Image 1:
+•
+•
+•
+•
+•
+
+DFU Version: 0x00000003
+Control Field: 0x0000
+
+55 DF BF 01 03 00 00 00 00 00 01 00 00 00 F9 A7
+00 E1 21 66 A0 5B 00 00
+
+Filename: firmware.bin
+Type: 0x00000000(APP)
+Version: 0x6621E100
+Size: 23456
+Package Info:
+•
+•
+Total Cmd Size: 24
+Total Image Size: 23456
+
+•
+•
+Firmware OmFw6621E.zip created.
+
+4.2.4.6 Introduction to Mobile Phone Upgrade Tool
+
+DfuUpload.apk is an Android application that cooperates with the Bluetooth DFU profile on
+the device side to realize the upgrade function.
+The operation process is as follows: select the file, select the device, start the upgrade,
+and complete the upgrade.
+
+www.onmicro.com.cn
+
+24/50
+
+OM6621E SDK User Guide
+
+4.2.4.7 Mobile Terminal Upgrade Operation Process
+
+Click "Select File" to select the upgrade package file:
+
+Figure 4.7 DFU_1: select file
+
+www.onmicro.com.cn
+
+25/50
+
+OM6621E SDK User Guide
+Click "Select Device" to select the device to be upgraded:
+
+Figure 4.8 DFU_2: select device
+
+www.onmicro.com.cn
+
+26/50
+
+OM6621E SDK User Guide
+Click "StartUpgrading" to start upgrading:
+
+Figure 4.9 DFU_3: uploading
+
+www.onmicro.com.cn
+
+27/50
+
+OM6621E SDK User Guide
+Wait for the prompt after the upgrade is complete:
+
+Figure 4.10 DFU_4: OTA finished
+
+www.onmicro.com.cn
+
+28/50
+
+OM6621E SDK User Guide
+
+4.3 Working Mode
+
+OM6621E provides the most flexible platform for wireless applications.
+
+4.3.1 SoC Mode
+
+In the SoC Mode the link layer, host protocol, profiles and application all run on the
+
+OM6621E as a single chip solution. This is the work mode that the application samples
+
+are used.
+
+Figure 4.11 SoC Mode
+
+Please reference "sdk/examples/ble_app_simple" demo project.
+
+4.4 Application
+
+4.4.1 SDK Directory
+
+SDK directory is as show below:
+
+Directory
+
+hardware/
+
+hardware/
+
+Description
+hardware driver
+
+cmsis/
+
+peripheral/
+
+sys/
+
+ARM CMSIS driver and its source code
+
+Peripheral driver and its source code
+
+Hardware header
+
+www.onmicro.com.cn
+
+29/50
+
+OM6621E SDK User Guide
+include/
+
+some include files
+
+lib/
+
+sdk/
+
+sdk/
+
+Library files
+
+SDK
+
+components/
+
+Components files
+
+examples/
+
+SDK examples
+
+Table 4.4 SDK
+
+4.4.2 Sample Projects
+
+To help create user application, many sample projects in SDK have been created to start
+with, such as ble_app_simple_server and some ble related demo sample projects.
+Through studying sample projects, customers can easily get familiar with SDK. All sample
+projects have been configured and memory layout in scatter file is also modified to comply
+with OM6621E SOC.
+
+Taking ble_app_simple_server application as an example below, it shows how to start
+developing the customized user application by the sample project. The snapshots are
+captured with current SDK, and may subject to change due to SDK upgrade.
+
+Figure 4.12 ble_app_simple_server Sample Project
+
+The sample project may upgrade together with the SDK, and to better utilize the upgraded
+sample code, newly added user code is suggested to being organized and modularized.
+More detail information on each sample project could be found in its user manual.
+
+www.onmicro.com.cn
+
+30/50
+
+OM6621E SDK User Guide
+
+4.4.3 Application Process Flow
+
+There are two ways to run application：
+•
+•
+
+Running in SRAM
+Running in FLASH
+
+Please reference bootloader for some boot information.
+
+The main flow is concentrated in these file:
+startup_hs6621d_flash.s (startup file)
+•
+• main.c (main file)
+•
+
+scatter_hs6621d_flash_armclang.sct (linker file)
+
+4.5 Memory
+
+4.5.1 Memory map
+
+OM6621E memory consists of ROM, EFUSE, RAM, external SPI Flash. Cache have
+dedicated RAM. The memory map is shown as follow:
+
+Figure 4.9 Memory Map
+
+4.5.2 ROM
+
+The ROM code is located at [0x00100000, 0x00114000), in which Bootloader, BT Stack,
+Flash Driver and other platform modules are built.
+
+.
+
+www.onmicro.com.cn
+
+31/50
+
+OM6621E SDK User Guide
+
+4.5.3 EFUSE
+
+The EFUSE size is 256 bits, and uses the following APIs for reading and writing
+operations (reference: efuse.h), in which user safety key (128bits, addr=0) and system
+CP/FT calibration data (128bits, addr=16) is stored.
+
+void efuse_write(uint32_t addr, const void *data, uint32_t length);
+void efuse_read(uint32_t addr, void *data, uint32_t length);
+
+Note: About EFUSE writing function, please be careful.
+
+4.5.4 RAM
+
+The RAM located at [0x20000000, 0x2000A000).
+
+4.5.5 Cache
+
+OM6621E has a 2K bytes cache, and it co-works with SPI Flash Controller to speed up
+the SPI Flash read.
+
+4.5.6 Alias Address
+
+In the current SDK, the RAM is remapped as alias address, and located at [0x00000000,
+0x0000A000).
+
+4.5.7 Flash Description
+
+Different from RAM which can be read / written directly ， flash is a kind of non-volatile
+storage for code shadowing to RAM, executing code directly, or storing data. Flash must
+be empty or erased before written into.
+
+If flash access just needs single mode with read / program / erase, there are lots of flash
+models meeting the requirement. If Dual / Quad modes and other enhanced functions are
+required, such as flash Deep Power-down (DP) for power saving, or software Block
+Protect (BP) for flash program / erase protection, choosing flash model from Approved
+Vendor List provided by OnMicro is strongly suggested.
+
+In order to enhance the performance, high speed read mechanism is also available in the
+flash driver. OM6621E supports executing code (XIP) on SPI Flash, but there are also
+some limitations and precautions.
+
+www.onmicro.com.cn
+
+32/50
+
+OM6621E SDK User Guide
+There are three basic operations for flash read, write, and erase operations.
+
+Note: All flash APIs are not calling in IRQ.
+
+4.5.7.1 Internal SPI Flash
+
+OM6621E has internal SPI Flash,
+its cachable address is located at
+0x00800000), and non-cachable address is in [0x50000000,0x51000000).
+
+[0x00400000,
+
+The flash is divided into 4 parts: MBR, Application code, Configuration and System Info
+area.
+• MBR Area: It is known as Main Boot Record. Occupy 12KB flash space from address
+
+0KB to 12KB.
+Application Code Area: Save the user application code, its size depend on user's
+design.
+Configuration Area: It is used to save some configure data, such as Bluetooth
+address, device name, some user configuration, and so on.
+System Info Area: Save some system info. It occupies 4KB flash space
+
+•
+
+•
+
+•
+
+User can use the free area to save the custom data.
+
+Figure 4.10 OM6621E Flash Layout
+
+www.onmicro.com.cn
+
+33/50
+
+OM6621E SDK User Guide
+4.5.7.2 External SPI Flash
+
+OM6621E supports external SPI Flash, its cachable address is located at [0x00800000,
+0x00B00000), and non-cachable address is in [0x52000000,0x53000000). Its pin defined
+like follow:
+
+Figure 4.13 External SPI Flash Pin Configurations
+
+No.
+
+Symbol
+
+Extension
+
+Remarks
+
+1
+
+2
+
+3
+
+4
+
+5
+
+6
+
+7
+
+8
+
+CS#
+
+SO
+
+-
+
+Chip select
+
+SIO1
+
+Serial data output for 1 x I/O, Serial data input and
+
+output for 4 x I/O read mode
+
+WP#
+
+SIO2
+
+Write protection active low, Serial data input and output
+
+for 4 x I/O read mode
+
+-
+
+Ground of the device
+
+SIO0
+
+Serial data input for 1x I/O, Serial data input and output
+
+GND
+
+SI
+
+for 4 x I/O read mode
+
+SCLK
+
+-
+
+Serial interface clock input
+
+HOLD#
+
+SIO3
+
+To pause the device without deselecting the device,
+
+Serial data input and output for 4 x I/O read mode
+
+VCC
+
+-
+
+Power supply of the device
+
+Table 4.5 External SPI Flash Pin Description
+
+4.5.7.3 Flash API
+
+Read
+
+•
+void sf_read(HS_SF_Type *sf, uint32_t cs, uint32_t addr, void *data, uint32_t length);
+
+• Write
+void sf_write(HS_SF_Type *sf, uint32_t cs, uint32_t addr, const void *data, uint32_t
+length);
+
+www.onmicro.com.cn
+
+34/50
+
+OM6621E SDK User Guide
+•
+void sf_erase(HS_SF_Type *sf, uint32_t cs, uint32_t addr, uint32_t length);
+
+Erase
+
+•
+
+API reference: sf.h
+
+4.5.7.4 Bit Modes
+
+Except to the standard Serial Peripheral Interface (SPI), most flash models also support
+high performance Dual/Quad modes I/O SPI controlled by six pins:
+•
+•
+•
+•
+•
+•
+
+Serial Clock (CLK)
+Chip Select (CS#)
+Serial Data I/O0 (DI)
+Serial Data I/O1 (DO)
+Serial Data IO2 (WP#)
+Serial Data I/O3 (HOLD#)
+
+1. Three Bit Modes
+(1) Single Mode Standard SPI mode as called 1 bit-mode, which only use CLK, CS#, DI,
+and DO. WP# is still available for Write Protect Input, and HOLD# is also available for
+Hold Input.
+(2) Dual Mode as called 2-bit mode, uses CLK, CS#, and also uses DI as IO0, DO as IO1.
+The same with Single mode, WP# and HOLD# are also available.
+(3) Quad mode as called 4-bit mode, needs six pins, uses CLK, CS#, and also uses DI as
+IO0, DO as IO1, WP# as IO2, and HOLD# as IO3. Since all pins are used, Write Protect
+and Hold functions do not work in Quad mode.
+
+Although almost all flash models support Dual and Quad modes, the command set and
+mode switch rules are not all same.
+
+2. Bit Mode Switch
+In order to support as many flash models as possible, single mode (1 bit-mode) is used at
+boot time. If users need to switch to high speed bit mode (2 or 4 bit mode), the interface
+provided in the SDK is called: sf_config() to switch to high bit mode. The parameter
+"width" is used to configure bit mode, and return value of the function indicates whether
+the switch is successful.
+
+The prototype of the interface function provided by SDK for bit mode switching is as
+follows:
+
+www.onmicro.com.cn
+
+35/50
+
+OM6621E SDK User Guide
+4.5.7.5 Software Block Project
+
+Although flash supports HW protect pin (WP#) to lock all flash to prevent writing and
+erasing operations, there are still two disadvantages.
+(1) If WP# is used for flash protection, Quad mode (4-bit mode) is not allowed.
+(2) HW protection can just choose to protect all or protect none, can’t protect partially.
+
+A mechanism to solve these problems is flash software Blocks Protection (BPx). It uses
+some BP bits in flash status register to select the level (range) to protect.
+
+The following table is the status register bitmap:
+
+Bit
+
+S15
+
+S14
+
+S13
+
+S12
+
+S11
+
+S10
+
+S9
+
+S8
+
+S7
+
+S6
+
+S5
+
+S4
+
+S3
+
+S2
+
+S1
+
+S0
+
+Define
+
+SUS1
+
+CMP
+
+LB3
+
+LB2
+
+LB1
+
+SUS2
+
+QE
+
+SRP1
+
+SRP0
+
+BP4
+
+BP3
+
+BP2
+
+BP1
+
+BP0 WEL WIP
+
+Table 4.6 Status Register Bitmap
+
+The definition of the status register bits is as below :
+• WIP bit
+The Write in Progress(WIP)bit indicates whether the memory is busy in program/erase/
+write status register progress. When WIP bit sets to 1,means it is busy,otherwise not.
+
+• WEL bit
+The Write in Progress(WIP)bit indicates whether the memory is busy in program/erase/
+write status register progress. When WIP bit sets to 1,means it is busy,otherwise not.
+
+BP0 BP1 BP2 BP3 BP4 bits
+
+•
+The Block Protect (BP4, BP3, BP2, BP1, and BP0) bits are non-volatile. They define the
+size of the area to be software protected against Program and Erase commands. These
+bits are written with the Write Status Register(WRSR) command. When the Block Protect
+(BP4, BP3, BP2, BP1, BP0) bits are set to 1, the relevant memory area (as defined in
+Table “Protected Area Sizes”).becomes protected against Page Program (PP), Page
+Erase (PE), Sector Erase (SE) and Block Erase (BE) commands.
+The Block Protect (BP4, BP3, BP2, BP1, and BP0) bits can be written provided that the
+Hardware Protected mode has not been set. The Chip Erase (CE) command is executed,
+only if the Block Protect (BP4, BP3, BP2, BP1and BP0) are set to “None protected”.
+
+SRP0 SRP1 bits
+
+•
+The Status Register Protect (SRP1 and SRP0) bits are non-volatile Read/Write bits in the
+status register. The SRP bits control the method of write protection: software protection,
+hardware protection, power supply lock-down or one time programmable protection.
+
+SRP1 SRP0
+
+#WP
+
+0
+
+0
+
+0
+
+1
+
+X
+
+0
+
+Status
+Register
+Software
+Protected
+
+Description
+
+The Status Register can be written to after a
+Write Enable command, WEL=1.(Default)
+
+Hardware WP#=0, the Status Register locked and cannot
+
+www.onmicro.com.cn
+
+36/50
+
+OM6621E SDK User Guide
+Protected
+
+be written to.
+
+Table 4.7 Status Register Configure Description
+
+QE bit
+
+•
+The Quad Enable (QE) bit is a non-volatile Read/Write bit in the Status Register that
+allows Quad operation. When the QE pin is set to 1, the Quad IO2 and IO3 pins are
+enabled. (The QE bit should never be set to 1 during standard SPI or Dual SPI operation if
+the WP# or HOLD# pins are tied directly to the power supply or ground).
+
+LB3 LB2 LB1 bits
+
+•
+The LB3, LB2, LB1, bits are non-volatile One Time Program (OTP) bits in Status Register
+(S13-S11) that provide the write protect control and status to the Security Registers. The
+default state of LB3-LB1are0, the security registers are unlocked. The LB3-LB1bitscan be
+set to 1 individually using the Write Register instruction. The LB3-LB1bits are One Time
+Programmable, once its set
+the Security Registers will become read-only
+permanently.
+
+to 1,
+
+CMP bit
+
+•
+The CMP bit is a non-volatile Read/Write bit in the Status Register(S14). It is used in
+conjunction the BP4-BP0 bits to provide more flexibility for the array protection. Please
+see the table “Protected Area Size” for details. The default setting is CMP=0.
+
+SUS1 SUS2 bits
+
+•
+The SUS1 and SUS2bit are read only bit in the status register (S15and S10) that are set
+to 1 after interrupting an program/erase/write status register progress by Program/Erase
+Suspend (75H or B0H) command (The Erase Suspend will set the SUS1 to 1,and the
+Program Suspend will set the SUS2 to 1). The SUS1 and SUS2 bit are cleared to 0 by
+Program/Erase Resume (7AH or 30H) command as well as a power-down, power-up
+cycle.
+
+The following tables shows the Protected Area Sizes of (4Mb and 8Mb Flash), setting by
+CMP and BPx bits:
+•
+
+Flash Size: 4Mb, CMP=0.
+
+BP4 BP3 BP2 BP1 BP0 Blocks
+None
+
+0
+
+0
+
+0
+
+x
+
+x
+
+Address
+None
+
+0
+
+0
+
+0
+
+0
+
+0
+
+0
+
+0
+
+1
+
+1
+
+0
+
+0
+
+0
+
+1
+
+1
+
+1
+
+x
+
+0
+
+0
+
+0
+
+0
+
+0
+
+0
+
+0
+
+0
+
+1
+
+0
+
+0
+
+www.onmicro.com.cn
+
+0
+
+1
+
+1
+
+0
+
+1
+
+1
+
+x
+
+0
+
+1
+
+1
+
+0
+
+1
+
+1
+
+0
+
+1
+
+x
+
+1
+
+0
+
+Density
+None
+
+64KB
+
+128KB
+
+256KB
+
+64KB
+
+128KB
+
+256KB
+
+7
+
+0x070000 - 0x07FFFF
+
+6 and 7
+
+0x060000 - 0x07FFFF
+
+4 to 7
+
+0x040000 - 0x07FFFF
+
+0
+
+0x000000 - 0x00FFFF
+
+0 and 1
+
+0x000000 - 0x01FFFF
+
+0x000000 - 0x03FFFF
+
+0 to 3
+
+0 to 7
+
+7
+
+7
+
+0x000000 - 0x07FFFF
+
+512KB(all)
+
+0x07F000 - 0x07FFFF
+
+0x07E000 - 0x07FFFF
+
+4KB
+
+8KB
+
+37/50
+
+OM6621E SDK User Guide
+0
+
+1
+
+1
+
+0
+
+1
+
+1
+
+1
+
+1
+
+1
+
+1
+
+1
+
+1
+
+1
+
+0
+
+0
+
+1
+
+1
+
+1
+
+1
+
+1
+
+x
+
+1
+
+1
+
+0
+
+0
+
+0
+
+1
+
+1
+
+1
+
+0
+
+1
+
+0
+
+1
+
+1
+
+0
+
+1
+
+1
+
+x
+
+0
+
+1
+
+0
+
+1
+
+x
+
+0
+
+1
+
+•
+
+Flash Size : 4Mb, CMP=1.
+
+7
+
+7
+
+7
+
+0
+
+0
+
+0
+
+0
+
+0
+
+0x07C000 - 0x07FFFF
+
+0x078000 - 0x07FFFF
+
+0x078000 - 0x07FFFF
+
+0x000000 - 0x00FFFF
+
+0x000000 - 0x001FFF
+
+0x000000 - 0x003FFF
+
+0x000000 - 0x007FFF
+
+0x000000 - 0x007FFF
+
+16KB
+
+32KB
+
+32KB
+
+4KB
+
+8KB
+
+16KB
+
+32KB
+
+32KB
+
+0 to 7
+
+0x000000 - 0x07FFFF
+
+512KB(all)
+
+BP4 BP3 BP2 BP1 BP0 Blocks
+0 to 7
+
+0
+
+0
+
+0
+
+x
+
+x
+
+0
+
+0
+
+0
+
+0
+
+0
+
+0
+
+0
+
+1
+
+1
+
+1
+
+1
+
+1
+
+1
+
+1
+
+1
+
+1
+
+1
+
+1
+
+0
+
+0
+
+0
+
+1
+
+1
+
+1
+
+x
+
+0
+
+0
+
+0
+
+0
+
+0
+
+1
+
+1
+
+1
+
+1
+
+1
+
+x
+
+0
+
+0
+
+0
+
+0
+
+0
+
+0
+
+1
+
+0
+
+0
+
+0
+
+1
+
+1
+
+0
+
+0
+
+0
+
+1
+
+1
+
+1
+
+0
+
+1
+
+1
+
+0
+
+1
+
+1
+
+x
+
+0
+
+1
+
+1
+
+0
+
+1
+
+0
+
+1
+
+1
+
+0
+
+1
+
+1
+
+1
+
+0
+
+1
+
+1
+
+0
+
+1
+
+x
+
+1
+
+0
+
+1
+
+x
+
+0
+
+1
+
+0
+
+1
+
+x
+
+0
+
+1
+
+0 to 6
+
+0 to 5
+
+0 to 3
+
+1 to 7
+
+2 to 7
+
+4 to 7
+
+None
+
+0 to 7
+
+0 to 7
+
+0 to 7
+
+0 to 7
+
+0 to 7
+
+0 to 7
+
+0 to 7
+
+0 to 7
+
+0 to 7
+
+0 to 7
+
+None
+
+•
+
+Flash Size : 8Mb, CMP=0.
+
+Address
+0x000000 - 0x07FFFF
+
+0x000000 - 0x06FFFF
+
+0x000000 - 0x05FFFF
+
+0x000000 - 0x03FFFF
+
+0x010000 - 0x07FFFF
+
+0x020000 - 0x07FFFF
+
+0x040000 - 0x07FFFF
+
+None
+
+0x000000 - 0x07EFFF
+
+0x000000 - 0x07DFFF
+
+0x000000 - 0x07BFFF
+
+0x000000 - 0x077FFF
+
+0x000000 - 0x077FFF
+
+0x001000 - 0x07FFFF
+
+0x002000 - 0x07FFFF
+
+0x004000 - 0x07FFFF
+
+0x008000 - 0x07FFFF
+
+0x008000 - 0x07FFFF
+
+None
+
+BP4 BP3 BP2 BP1 BP0
+0
+
+0
+
+0
+
+x
+
+x
+
+0
+
+0
+
+0
+
+0
+
+0
+
+0
+
+0
+
+0
+
+0
+
+0
+
+0
+
+0
+
+1
+
+1
+
+1
+
+1
+
+0
+
+0
+
+0
+
+1
+
+0
+
+0
+
+0
+
+1
+
+www.onmicro.com.cn
+
+0
+
+1
+
+1
+
+0
+
+0
+
+1
+
+1
+
+0
+
+1
+
+0
+
+1
+
+1
+
+1
+
+0
+
+1
+
+0
+
+Blocks
+None
+
+Address
+None
+
+15
+
+0x0F0000 - 0x0FFFFF
+
+14 and 15
+
+0x0E0000 - 0x0FFFFF
+
+12 to 15
+
+0x0C0000 - 0x0FFFFF
+
+8 to 15
+
+0x080000 - 0x0FFFFF
+
+0
+
+0x000000 - 0x00FFFF
+
+0 and 1
+
+0x000000 - 0x01FFFF
+
+0 to 3
+
+0 to 7
+
+0x000000 - 0x03FFFF
+
+0x000000 - 0x07FFFF
+
+Density
+512KB(all)
+
+448KB
+
+384KB
+
+256KB
+
+448KB
+
+384KB
+
+256KB
+
+None
+
+508KB
+
+504KB
+
+496KB
+
+480KB
+
+480KB
+
+508KB
+
+504KB
+
+496KB
+
+480KB
+
+480KB
+
+None
+
+Density
+None
+
+64KB
+
+128KB
+
+256KB
+
+512KB
+
+64KB
+
+128KB
+
+256KB
+
+512KB
+
+38/50
+
+OM6621E SDK User Guide
+1
+
+0
+
+1
+
+1
+
+x
+
+x
+
+1
+
+1
+
+1
+
+1
+
+1
+
+1
+
+1
+
+1
+
+x
+
+0
+
+0
+
+0
+
+0
+
+1
+
+1
+
+1
+
+1
+
+1
+
+0
+
+0
+
+0
+
+1
+
+0
+
+0
+
+0
+
+1
+
+1
+
+0
+
+1
+
+1
+
+0
+
+0
+
+1
+
+1
+
+0
+
+x
+
+1
+
+0
+
+1
+
+x
+
+1
+
+0
+
+1
+
+x
+
+•
+
+Flash Size : 8Mb, CMP=1.
+
+0 to 15
+
+0 to 15
+
+0x000000 - 0x0FFFFF
+
+0x000000 - 0x0FFFFF
+
+1MB(all)
+
+1MB(all)
+
+15
+
+15
+
+15
+
+15
+
+0
+
+0
+
+0
+
+0
+
+0x0FF000 - 0x0FFFFF
+
+0x0FE000 - 0x0FFFFF
+
+0x0FC000 - 0x0FFFFF
+
+0x0F8000 - 0x0FFFFF
+
+0x000000 - 0x00FFFF
+
+0x000000 - 0x001FFF
+
+0x000000 - 0x003FFF
+
+0x000000 - 0x007FFF
+
+BP4 BP3 BP2 BP1 BP0 Blocks
+0 to 15
+
+0
+
+0
+
+0
+
+x
+
+x
+
+0
+
+0
+
+0
+
+0
+
+0
+
+0
+
+0
+
+0
+
+0
+
+x
+
+1
+
+1
+
+1
+
+1
+
+1
+
+1
+
+1
+
+1
+
+0
+
+0
+
+0
+
+0
+
+1
+
+1
+
+1
+
+1
+
+x
+
+x
+
+0
+
+0
+
+0
+
+0
+
+1
+
+1
+
+1
+
+1
+
+0
+
+0
+
+0
+
+1
+
+0
+
+0
+
+0
+
+1
+
+1
+
+1
+
+0
+
+0
+
+0
+
+1
+
+0
+
+0
+
+0
+
+1
+
+0
+
+1
+
+1
+
+0
+
+0
+
+1
+
+1
+
+0
+
+0
+
+1
+
+0
+
+1
+
+1
+
+0
+
+0
+
+1
+
+1
+
+0
+
+1
+
+0
+
+1
+
+0
+
+1
+
+0
+
+1
+
+0
+
+1
+
+x
+
+1
+
+0
+
+1
+
+x
+
+1
+
+0
+
+1
+
+x
+
+0 to 14
+
+0 to 13
+
+0 to 11
+
+0 to 7
+
+1 to 15
+
+2 to 15
+
+4 to 15
+
+8 to 15
+
+None
+
+None
+
+0 to 15
+
+0 to 15
+
+0 to 15
+
+0 to 15
+
+0 to 15
+
+0 to 15
+
+0 to 15
+
+0 to 15
+
+Address
+0x000000 - 0x0FFFFF
+
+0x000000 - 0x0EFFFF
+
+0x000000 - 0x0DFFFF
+
+0x000000 - 0x0BFFFF
+
+0x000000 - 0x07FFFF
+
+0x010000 - 0x0FFFFF
+
+0x020000 - 0x0FFFFF
+
+0x040000 - 0x0FFFFF
+
+0x080000 - 0x0FFFFF
+
+None
+
+None
+
+0x000000 - 0x0FEFFF
+
+0x000000 - 0x0FDFFF
+
+0x000000 - 0x0FBFFF
+
+0x000000 - 0x0F7FFF
+
+0x001000 - 0x0FFFFF
+
+0x002000 - 0x0FFFFF
+
+0x004000 - 0x0FFFFF
+
+0x008000 - 0x0FFFFF
+
+4KB
+
+8KB
+
+16KB
+
+32KB
+
+4KB
+
+8KB
+
+16KB
+
+32KB
+
+Density
+1MB(all)
+
+960KB
+
+896KB
+
+768KB
+
+512KB
+
+960KB
+
+896KB
+
+768KB
+
+512KB
+
+None
+
+None
+
+1020KB
+
+1016KB
+
+1008KB
+
+992KB
+
+1020KB
+
+1016KB
+
+1008KB
+
+992KB
+
+4.5.7.6 Flash Status Register Read and Write API
+
+•
+
+Read
+
+// Return status register value
+sfs_read_sr_16bits();
+
+• Write
+// Put status register value
+sfs_write_sr_16bits(sr);
+
+www.onmicro.com.cn
+
+39/50
+
+OM6621E SDK User Guide
+4.5.7.7 Power Mode
+
+The power mode of Flash is mainly divided into three scenarios: working, standby and
+Power Down. The power consumption of the working mode is generally about 10mA,
+while the power consumption of standby mode is usually about 10uA order of magnitude.
+The power consumption of the Power Down mode is lower, even less than 1uA.
+
+Flash automatically enters the standby mode without any access, and automatically
+enters the working state when it needs to be accessed again.
+
+After calling sf_enable(), the flash will be power on. 1 second after calling the sf_enable
+function, the flash will automatically power off. So just call sf_enable function before
+operating flash.
+
+4.5.7.8 XIP
+
+If the remaining RAM space is enough, APP code can be directly executed on RAM, which
+is conducive to improving performance and reducing power consumption. However, if the
+APP code is so large that the remaining RAM space is not enough, some or all of the APP
+codes need to be executed on flash.
+
+The XIP demo project is located in "sdk/examples/ble_app_simple/keil"
+
+4.6
+
+Interrupt
+
+4.6.1 Nested Vectored Interrupt Controller(NVIC)
+
+NVIC features:
+•
+•
+•
+•
+•
+
+16 Cortex-M4 exceptions, 32 maskable interrupt channels
+16 programmable priority levels
+Support vector table relocation
+Low-latency exception and interrupt handling
+Implementation of System Control Registers
+
+The NVIC and the processor core interface are closely coupled, which enables low
+latency interrupt processing and efficient processing of
+late arriving interrupts. All
+interrupts including the core exceptions are managed by the NVIC.
+
+www.onmicro.com.cn
+
+40/50
+
+OM6621E SDK User Guide
+
+4.6.2 Interrupt Vectored Table
+
+Exception
+
+NVIC
+
+Exception Type
+
+Description
+
+Number
+
+Number
+
+1
+
+2
+
+3
+
+4
+
+5
+
+6
+
+7
+
+11
+
+12
+
+14
+
+15
+
+16
+
+17
+
+18
+
+19
+
+20
+
+21
+
+22
+
+23
+
+24
+
+25
+
+26
+
+27
+
+28
+
+30
+
+39
+
+40
+
+X
+
+X
+
+X
+
+X
+
+X
+
+X
+
+X
+
+X
+
+X
+
+X
+
+X
+
+0
+
+1
+
+2
+
+3
+
+4
+
+5
+
+6
+
+7
+
+8
+
+9
+
+10
+
+11
+
+12
+
+14
+
+23
+
+24
+
+Reset
+
+NMI
+
+Reset
+
+Non-maskable interrupt
+
+Hard Fault
+
+All fault conditions if the corresponding
+
+Mem Fault
+
+fault handler is not enabled
+
+Memorymanagementfault;
+Memory Protection Unit (MPU) violation
+or access to illegal locations
+
+Bus Fault
+
+Bus error
+
+Usage Fault
+
+Exceptions resulting from program error
+
+Soft Fault
+
+Software error
+
+SVC
+
+Supervisor Call
+
+Debug Monitor
+
+Debug monitor (breakpoints, watch
+
+points, or external debug requests)
+
+PendSV
+
+SYSTICK
+
+BT
+
+Pendable Service Call
+
+System Tick Timer
+
+BLE interrupt
+
+Sleep Timer
+
+Sleep timer interrupt
+
+DMA
+
+GPIO
+
+TIM
+
+DMA interrupt
+
+GPIO interrupt
+
+Timer interrupt
+
+2P4G_RF
+
+2.4G RF interrupt
+
+2P4G_SPI
+
+2.4G SPI control interrupt
+
+PMU_TIMER
+
+PMU timer interrupt
+
+IR_TX
+
+UART1
+
+IR TX interrupt
+
+UART1 interrupt
+
+POWER_DOWN
+
+Power down interrupt
+
+PIN_WAKEUP
+
+PIN wakeup interrupt
+
+ADC
+
+SF
+
+ADC global interrupt
+
+SFlash 0 controller interrupt
+
+VTRACK
+
+Low voltage interrupt
+
+CRY32M_RDY
+
+32M Crystal ready interrupt
+
+www.onmicro.com.cn
+
+41/50
+
+OM6621E SDK User Guide
+
+41
+
+42
+
+44
+
+45
+
+46
+
+47
+
+48
+
+49
+
+50
+
+25
+
+26
+
+28
+
+29
+
+30
+
+31
+
+32
+
+33
+
+34
+
+UART0
+
+GPIO0
+
+TIM0
+
+TIM1
+
+TIM2
+
+SF1
+
+Audio
+
+I2S_RX
+
+I2S_TX
+
+UART0 interrupt
+
+GPIO0 interrupt
+
+Timer0 interrupt
+
+Timer1 interrupt
+
+Timer2 interrupt
+
+sFlash 1 controller interrupt
+
+Audio interrupt
+
+I2S RX interrupt
+
+I2S TX interrupt
+
+Table 4.8 Interrupt Vector Table
+
+4.7 Power Manage
+
+4.7.1 Power Mode
+
+OM6621E has 4 power modes: active mode, idle mode, sleep mode, deep sleep mode.
+•
+
+In the active mode and idle mode, the clock of digital modules (Timer, UART, SPI,
+PWM …) can be enabled or disabled independently. The power of analog modules
+which have independent power domain can also be enabled or disabled by
+application.
+In the idle mode, the clock of processor is gated and all of the interrupts can wakeup
+system.
+In the sleep mode, the interrupts of GPIO, 32K sleep timer and BLE can wakeup the
+system.
+In the deep sleep mode, only the interrupts of GPIO can wakeup system. BLE stack
+does not work in the deep sleep mode. Wakeup will trigger system reboot.
+
+•
+
+•
+
+•
+
+The following table shows the difference between the 4 modes of OM6621E:
+
+Mode
+
+Active
+
+Idle
+
+Sleep
+
+CPU
+
+Clock
+
+ON
+
+OFF
+
+OFF
+
+CPU
+
+Power
+
+ON
+
+ON
+
+OFF
+
+Wakeup Source
+
+Have Power Modules
+
+N/A
+
+All Modules (**)
+
+All Interrupts
+
+All Modules (**)
+
+GPIO, RTC,
+
+SRAM, GPIO, 32K,
+
+32K Sleep-Timer
+
+BASEBAND, RTC(option)
+
+Deep Sleep
+
+OFF
+
+OFF
+
+GPIO, RTC
+
+GPIO, 32K, , RTC(option)
+
+Table 4.9 The Difference Between the Six Modes of OM6621E
+
+Note: (**)The power and clock of peripherals which are not used can be closed.
+
+www.onmicro.com.cn
+
+42/50
+
+OM6621E SDK User Guide
+The following table shows how to enter the different power modes:
+
+Mode
+
+Active
+
+Idle
+
+Sleep
+
+How
+
+CPU handles something (event of co_evt_set(), the RF of BLE is
+configuring, handle IRQ, ...)
+
+Use API pmu_lowpower_prevent() to prevent sleep (some drivers have
+been called).
+(or) IO is in wakeup state (reference pmu_wakeup_pin_set).
+(or) The RF of BLE is running.
+
+There are no pmu_lowpower_prevent().
+(and) IO is not in wakeup state.
+(and) The RF of BLE is not running.
+
+Deep Sleep
+
+The conditions of sleep mode are met.
+
+(and) There is no BLE (no adv/connection/scan) running.
+
+(and) There is no 32k timer (co_timer, WDT) running.
+
+Table 4.10 How to enter the different power modes
+
+Note: (or) is logical OR(). (and) is logical AND.
+
+The following table shows the minimum requested power mode for each modules:
+
+Modules
+
+Minimum Requested Power Mode
+
+DMA
+
+ADC
+
+CPM
+
+SF
+
+Timer
+
+UART
+
+WDT
+
+Pinmux
+
+Baseband
+
+GPIO(**)
+
+GPIO(in PMU)
+
+PMU
+
+Idle
+
+Idle
+
+Idle
+
+Idle
+
+Idle
+
+Idle
+
+Idle
+
+Idle
+
+Sleep
+
+Idle
+
+Deep sleep
+
+Deep sleep
+
+Table 4.11 The Minimum Requested Power Mode
+
+Note: (**) The GPIO module consists of two parts, one part located in the PMU module,
+the other part does not belong to PMU and it does not working in sleep mode.
+
+www.onmicro.com.cn
+
+43/50
+
+OM6621E SDK User Guide
+
+4.7.2 Power Control
+
+Power mode control depends on user setting, peripherals’ status and BLE’s status.
+•
+
+is
+
+the
+
+can
+
+use
+
+That
+
+sleep
+
+status
+
+sleep,
+
+checked.
+
+The user power mode setting is managed by user who can use API
+pmu_lowpower_prevent() / pmu_lowpower_allow() to allow or prevent sleep.
+API
+Before
+co_power_register_user_status() to customized, and default checking callback is
+pmu_power_status().
+The most of the peripherals’ status is managed by drivers. Actually the driver knows
+when the peripherals cannot enter into sleep mode. For example when the ADC is
+sampling, the ADC driver knows the system cannot enter into sleep mode at this time.
+User does not take care of the peripherals’ status.
+Some peripherals require user to manage. For example, when UART receive data,
+the driver does not know when the long packet is recived. So user should tell system
+the information.
+The status of BLE is managed by BLE stack.
+
+•
+
+•
+
+•
+
+•
+
+Note: When the system is waked up from sleep mode, all register setting of some
+peripherals are lost and the peripherals need to be reconfigured. Those reconfigured
+peripherals include: GPIO, Timer, UART, SPI, DMA, ADC, I2C, ....
+
+www.onmicro.com.cn
+
+44/50
+
+OM6621E SDK User Guide
+
+4.7.3 System Scheduler and Power Manager Flow
+
+The system scheduler and power manager are included in co_sche() which reference
+Operating System. The flow is shown as follow:
+
+Figure 4.14 System Scheduler and Power Manager Flow
+
+Note: When system come into SLEEP mode, the CPU is powered down. So the debug
+interface (SWD) will be disconnected and KEIL losts connection. The function
+co_power_sleep_enable() can disable SLEEP mode for better debugging.
+
+www.onmicro.com.cn
+
+45/50
+
+OM6621E SDK User Guide
+
+4.7.4 Reference Code
+
+4.8 Direct Test Mode
+
+4.8.1 Overview
+
+Direct Test Mode is used to control the DUT and provides a report back to the Tester.
+Direct Test Mode shall be set up by one of two alternative methods:
+•
+•
+
+over HCI
+through a 2-wire UART interface
+
+Each DUT shall implement one of the two Direct Test Mode methods in order to test the
+Low Energy PHY layer. DUT implements the second method, means through a 2-wire
+UART interface. The test framework of through 2-wire UART interface is shown as follow:
+
+Figure 4.15 Test Framework Through 2-wire UART Interface
+
+www.onmicro.com.cn
+
+46/50
+
+OM6621E SDK User Guide
+DUT runs DTM application, and test equipment of CMW500 sends DTM commands to
+DUT. DTM application analyzes those commands and invokes related API
+to send
+packets to CMW500 (transmitter test) or receive packets from CMW500 (receiver test).
+Afterwards DTM application collects test result and sends to CMW500 by DTM events.
+CMW500 judges and displays results according to the DTM events.
+
+4.8.2 Source Code
+
+Source code can be seen in SDK\examples\ble_app_hci_ahi.
+The important communication UART parameters is shown in the following figure:
+
+Figure 4.16 Setting of UART Parameters
+
+4.8.3 Message Sequence Charts
+
+Lower tester and upper tester are on behalf of CMW500. Test message sequences are
+shown as follow:
+
+Figure 4.17 Transmitter Test MSC
+
+www.onmicro.com.cn
+
+47/50
+
+OM6621E SDK User Guide
+Upper tester sends command to DUT to order it to transmit test packets to lower tester.
+DUT reports event to upper tester after transmit procedure is terminated.
+
+Figure 4.18 Receiver Test MSC
+
+Upper tester sends command to DUT to order DUT prepare to receive test packets from
+lower tester. Lower tester sends test packets to DUT, and DUT reports event to upper
+tester after receive procedure is terminated.
+
+4.8.4 Test Procedure
+
+4.8.4.1 Transmitter Test
+
+1. Output power
+The CMW500 transmits a test control message over the RS232, USB, or 2-Wire interface
+instructing the DUT to transmit reference test packets. The CMW500 measures the
+average power of the received packets over at least 20% to 80% of the duration of the
+burst.
+
+2. Carrier & Drift Test
+The carrier drift test performs a frequency drift measurement over the length of the packet
+received. The carrier frequency offset is measured in the same manner as basic rate initial
+carrier test, but on the eight preamble bits in the low energy reference packet.
+
+3. Modulation Index Test
+This test measures the modulation characteristics on the DUT output for each of the
+selected frequency ranges (LOW, MEDIUM and HIGH).
+
+www.onmicro.com.cn
+
+48/50
+
+OM6621E SDK User Guide
+4.8.4.2 Receiver Test
+
+1. Sensitivity Test
+After sending a test control message to the DUT, the CMW500 sends BLE reference
+packets to the DUT. The number of packets DUT received is counted and this data is then
+read by the CMW500 over the 2-Wire connection.
+
+2. PER Integrity
+The CMW500 sends a random even number of BLE reference packets to the DUT at -30
+dBm with a PRBS9 payload. The CRC value for the packets is alternated between a valid
+and invalid value. The DUT counts the number of received packets, and this value is read
+by the CMW500 over the 2-Wire interface for frame error rate (FER) calculation. The test
+is repeated three times at the frequency selected.
+
+3. Maximum Input Power Test
+After sending a test control message, the CMW500 sends BLE reference packets to the
+DUT. The number of packets received at the DUT is counted, and this value is then read
+by the CMW500 over the 2-Wire connection [1].
+
+4.9 FAQ
+
+1. What are the QDIDs of OM66XX ?
+•
+•
+
+182322 - End Product
+133480 - Component (Tested)
+
+2. Can I use any of the Timers in sleep mode?
+Please reference co_timer_set(), it is a software timer and base on 32k low power clock.
+
+3. How many sleep modes are available in OM6621E and how to configure?
+Please reference &quot; Power Manage & quot.
+
+4. Can I use external 32kHz crystal ?
+OM6621E do not support 32KHz crystal but 32KHz RC module.
+
+5. How to speed up the execution of my code ?
+You can try following ways:
+•
+
+pmu_xtal32m_x2_startup
+
+this leads higher power consumption.
+(CPM_CPU_CLK,
+
+Use faster system and CPU clock, but
+(Refrence
+CPM_CLK_MAX))
+Do not use MicroLIB of KEIL.
+Put critical code into SRAM.
+(Use CO_SECTION_RAMTEXT macro to critical
+function, or put the critical file(.o) into APP_CODE_RAM section in KEIL scatter file).
+Use higher compiler optimization level.
+
+cpm_set_clock
+
+and
+
+•
+•
+
+•
+
+www.onmicro.com.cn
+
+49/50
+
+OM6621E SDK User Guide
+6. What are the advantages from OM6621D to OM6621E ?
+•
+•
+•
+
+SRAM size from 24kB(OM6621D) to 40kB(OM6621E).
+Remove OTP (OM6621D), and add 256-bit EFUSE (OM6621E).
+The ROM size of OM6621E is more larger, and most of BLE stack is in ROM. The
+ROM of OM6621D is smaller, most of BLE stack is in flash. So the power
+consumption of OM6621E will be less.
+OM6621E support BLE v4.0 scan feature, its demo can be seen in "sdk/examples/
+ble_app_conn_adv_scan". Please reference "BLE Version Change".
+OM6621E add one new simple UART: HS_UART0.
+
+•
+
+•
+• More powerful GPADC.
+
+www.onmicro.com.cn
+
+50/50
+
+
