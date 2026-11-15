@@ -48,6 +48,7 @@ class R13Profile {
   int autoHrMinutes = 10;
   bool autoSpo2 = true;
   int autoSpo2Minutes = 60;
+  bool clock24 = false;
 
   Map<String, dynamic> toJson() => {
         'stepGoal': stepGoal,
@@ -59,6 +60,7 @@ class R13Profile {
         'autoHrMinutes': autoHrMinutes,
         'autoSpo2': autoSpo2,
         'autoSpo2Minutes': autoSpo2Minutes,
+        'clock24': clock24,
       };
   void load(Map<String, dynamic> j) {
     stepGoal = j['stepGoal'] ?? stepGoal;
@@ -70,6 +72,7 @@ class R13Profile {
     autoHrMinutes = j['autoHrMinutes'] ?? autoHrMinutes;
     autoSpo2 = j['autoSpo2'] ?? autoSpo2;
     autoSpo2Minutes = j['autoSpo2Minutes'] ?? autoSpo2Minutes;
+    clock24 = j['clock24'] ?? clock24;
   }
 }
 

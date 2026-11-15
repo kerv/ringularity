@@ -120,6 +120,10 @@ class R13Commands {
     return [...b, (-sum) & 0xff];
   }
 
+  /// Ring clock display format (ECTRI WriteTimeFormat). Works on fw >= 1.4.0.
+  static List<int> timeFormat({required bool h24}) =>
+      _pad([0xfc, 0x18, 0, h24 ? 0 : 1]);
+
   static List<int> measure(R13Measure type) => _pad([0xfc, 0x09, type.code]);
 
   /// weight kg, height cm, sex 0 = male / 1 = female, age, strides in cm.

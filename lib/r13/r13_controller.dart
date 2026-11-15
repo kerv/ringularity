@@ -182,6 +182,8 @@ class R13Controller extends ChangeNotifier {
         R13Commands.autoHeartRate(on: p.autoHr, minutes: p.autoHrMinutes));
     await send(
         R13Commands.autoSpo2(on: p.autoSpo2, minutes: p.autoSpo2Minutes));
+    await send(R13Commands.timeFormat(h24: p.clock24));
+    await syncClock(); // display picks up the format when the clock is set
   }
 
   Future<void> cameraMode(bool enter) => send(R13Commands.cameraMode(enter));

@@ -176,6 +176,17 @@ class _R13SettingsScreenState extends State<R13SettingsScreen> {
                     'Everything stays on your phone. Nothing is uploaded anywhere.',
                     style: TextStyle(fontSize: 12, color: RC.faint)),
               ),
+              const SectionTitle('Ring display'),
+              RCard(
+                child: _toggle(
+                    Icons.schedule_rounded,
+                    RC.muted,
+                    '24-hour clock',
+                    p.clock24,
+                    connected
+                        ? (v) => c.updateProfile((p) => p.clock24 = v)
+                        : null),
+              ),
               const SectionTitle('Ring controls'),
               const ScrollModeCard(),
               const SectionTitle('Advanced'),
