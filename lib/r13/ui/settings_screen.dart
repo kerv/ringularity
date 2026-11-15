@@ -15,6 +15,7 @@ import '../r13_store.dart';
 import 'r13_theme.dart';
 import 'remote_test_screen.dart';
 import 'scroll_mode_card.dart';
+import 'firmware_screen.dart';
 
 class R13SettingsScreen extends StatefulWidget {
   const R13SettingsScreen({super.key});
@@ -187,6 +188,12 @@ class _R13SettingsScreenState extends State<R13SettingsScreen> {
                       '',
                       () => Navigator.of(context).push(MaterialPageRoute(
                           builder: (_) => const RemoteTestScreen()))),
+                  _row(
+                      Icons.system_update_alt_rounded,
+                      'Firmware',
+                      c.firmwareVersion ?? '',
+                      () => Navigator.of(context).push(MaterialPageRoute(
+                          builder: (_) => const FirmwareScreen()))),
                   _row(
                       Icons.code_rounded,
                       'Developer tools',

@@ -24,6 +24,9 @@ class R13Controller extends ChangeNotifier {
   int? distanceM;
   int? calories;
 
+  String? firmwareVersion;
+  String? firmwareId;
+
   /// Ring's automatic sleep-tracking switch, once read.
   bool? sleepTracking;
 
@@ -101,6 +104,9 @@ class R13Controller extends ChangeNotifier {
     rawPackets.add(List.of(data));
     final p = R13Parser.parse(data);
     switch (p) {
+      case R13DeviceInfo():
+        firmwareVersion = p.version;
+        firmwareId = p.firmwareId;
       case R13Battery():
         battery = p.percent;
         charging = p.charging;

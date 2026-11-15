@@ -205,6 +205,12 @@ sealed class R13Packet {
   const R13Packet();
 }
 
+class R13DeviceInfo extends R13Packet {
+  const R13DeviceInfo(this.version, this.firmwareId);
+  final String version;
+  final String firmwareId; // vendor fw_id, e.g. "9042"
+}
+
 class R13Battery extends R13Packet {
   const R13Battery(this.percent, this.charging);
   final int percent;
@@ -304,6 +310,15 @@ class R13Parser {
 
     if (cmd == 0x0f && d[1] == 0x06) {
       return R13Battery(d[8], d[9] == 1);
+    }
+    if (cmd == 0x0f && d[1] == 0x05) {
+      final version = '${d[7]}.${d[8]}.${d[9]}';
+      // When d[10] == 0x55 the next two bytes are the BCD firmware id.
+      final id = d[10] == 0x55
+          ? d[11].toRadixString(16).padLeft(2, '0') +
+              d[12].toRadixString(16).padLeft(2, '0')
+          : '';
+      return R13DeviceInfo(version, id);
     }
     if (cmd == 0x0f && d[1] == 0x65) return R13SleepTracking(d[3] == 1);
     if (cmd == 0x03) {

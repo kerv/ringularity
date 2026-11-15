@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter_application_1/r13/r13_controller.dart';
 import 'package:flutter_application_1/r13/r13_store.dart';
+import 'package:flutter_application_1/r13/r13_firmware.dart';
 import 'dart:io';
 import 'dart:math'; // For Point
 
@@ -115,6 +116,7 @@ class BleService extends ChangeNotifier with WidgetsBindingObserver {
   bool get isR13 => _connectionManager.isR13;
   final R13Store r13Store = R13Store();
   late final R13Controller r13 = R13Controller(r13Store);
+  final R13Firmware firmware = R13Firmware();
   bool _lastDeviceWasR13 = false;
 
   /// True when the saved/connected ring is an R13, even while disconnected.
