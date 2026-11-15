@@ -169,6 +169,17 @@ class BleConnectionManager extends ChangeNotifier {
         }
         isR13 = _writeChar != null && _notifyChar != null;
       }
+      // Log the ring's GAP device name (0x1800/0x2A00) to observe name changes.
+      if (s.uuid.toString().toLowerCase().contains('1800')) {
+        for (final c in s.characteristics) {
+          if (c.uuid.toString().toLowerCase().contains('2a00')) {
+            try {
+              final v = await c.read();
+              debugPrint('R13_GAP_NAME ${String.fromCharCodes(v)}');
+            } catch (_) {}
+          }
+        }
+      }
     }
     if (isR13) {
       await _notifyChar!.setNotifyValue(true);

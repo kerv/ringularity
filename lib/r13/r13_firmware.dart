@@ -81,10 +81,21 @@ class R13Firmware extends ChangeNotifier {
       final file = File('${dir.path}/r13_fw_${rel.version}.zip');
       await file.writeAsBytes(resp.bodyBytes);
 
+      return await flashFile(address, file.path, label: rel.version);
+    } catch (e) {
+      _set(FwState.failed, msg: 'Update failed: $e');
+      return false;
+    }
+  }
+
+  /// Flash an already-downloaded local zip (used for update and for dev test builds).
+  Future<bool> flashFile(String address, String filePath,
+      {String label = ''}) async {
+    try {
       _set(FwState.flashing, msg: 'Starting update…', p: 0);
       await NordicDfu().startDfu(
         address,
-        file.path,
+        filePath,
         // The ring exposes the buttonless secure-DFU characteristic (8ec90001);
         // this lets it jump to its bootloader on its own.
         enableUnsafeExperimentalButtonlessServiceInSecureDfu: true,

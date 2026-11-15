@@ -49,6 +49,12 @@ class BleScanner extends ChangeNotifier {
 
       await _resultsSubscription?.cancel();
       _resultsSubscription = FlutterBluePlus.scanResults.listen((results) {
+        for (final r in results) {
+          final n = r.advertisementData.advName;
+          if (n.toUpperCase().startsWith('R1')) {
+            debugPrint('R13_ADV_NAME "$n" (${r.device.remoteId.str})');
+          }
+        }
         _scanResults = results.toList()
           ..sort((a, b) {
             final aRing =

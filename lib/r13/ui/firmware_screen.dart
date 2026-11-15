@@ -1,4 +1,7 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 
 import '../../services/ble/ble_service.dart';
@@ -141,6 +144,19 @@ class _FirmwareScreenState extends State<FirmwareScreen> {
                   ),
                 ],
               ],
+              const SizedBox(height: 24),
+              const Divider(),
+              Text('Developer', style: Txt.small.copyWith(color: RC.faint)),
+              const SizedBox(height: 8),
+              const Text(
+                  'Flashes r13_test.zip from the app files folder '
+                  '(adb push to Android/data/<pkg>/files). For modified-firmware tests.',
+                  style: Txt.small),
+              const SizedBox(height: 8),
+              OutlinedButton(
+                onPressed: connected ? () => _flashLocal(context, ble) : null,
+                child: const Text('Flash local test build'),
+              ),
               if (fw.state == FwState.failed) ...[
                 const SizedBox(height: 12),
                 TextButton(
@@ -182,6 +198,42 @@ class _FirmwareScreenState extends State<FirmwareScreen> {
     await ble.disconnect();
     await fw.flash(mac, rel);
     // Resume normal scanning / auto-reconnect whether it succeeded or not.
+    await ble.startScan();
+  }
+
+  Future<void> _flashLocal(BuildContext context, BleService ble) async {
+    final dir = await getExternalStorageDirectory();
+    final path = '${dir?.path}/r13_test.zip';
+    final exists = dir != null && File(path).existsSync();
+    if (!context.mounted) return;
+    if (!exists) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Not found: $path')));
+      return;
+    }
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: RC.card,
+        title: const Text('Flash local test build?'),
+        content: const Text(
+            'Flashes a hand-modified firmware image. Recoverable by reinstalling '
+            'the official version afterwards. Keep the ring close and charged.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Flash')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    final mac = ble.currentDeviceId;
+    if (mac == null) return;
+    await ble.disconnect();
+    await ble.firmware.flashFile(mac, path, label: 'test');
     await ble.startScan();
   }
 }
