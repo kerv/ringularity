@@ -237,10 +237,23 @@ class SR116Service extends ChangeNotifier {
             (store.pairedRingName != null &&
                 n.isNotEmpty &&
                 n == store.pairedRingName);
-        if (isRing && mine) found ??= r;
+        if (isRing) {
+          debugPrint('SR116 scan saw: name="$n" id=${r.device.remoteId.str} '
+              'rssi=${r.rssi} svcs=${r.advertisementData.serviceUuids.map(_short).join(",")} mine=$mine');
+          // Prefer the exact paired ring, but fall back to any SR116 device —
+          // the user has one ring, and the advertised address can rotate so an
+          // exact match alone makes it undiscoverable.
+          if (mine) {
+            found = r;
+          } else {
+            found ??= r;
+          }
+        }
       }
     });
-    await FlutterBluePlus.startScan(timeout: const Duration(seconds: 10));
+    await FlutterBluePlus.startScan(
+        timeout: const Duration(seconds: 10),
+        androidScanMode: AndroidScanMode.lowLatency);
     final start = DateTime.now();
     while (found == null &&
         DateTime.now().difference(start) < const Duration(seconds: 11)) {
@@ -424,7 +437,10 @@ class SR116Service extends ChangeNotifier {
     // Keep trying: the ring drops BLE when idle and only advertises when awake,
     // so re-attempt periodically (cheap no-op once connected).
     _reconnectTimer?.cancel();
-    _reconnectTimer = Timer.periodic(const Duration(seconds: 20), (_) {
+    // Sparse re-attempts: Android downgrades/throttles apps that scan too often,
+    // which silently returns empty scan results. 90s keeps us well under the
+    // limit; the user's Sync/Connect button scans immediately when they want it.
+    _reconnectTimer = Timer.periodic(const Duration(seconds: 90), (_) {
       _tryAutoConnect();
     });
   }
@@ -460,7 +476,8 @@ class SR116Service extends ChangeNotifier {
         if (isRing) found[r.device.remoteId.str] = r;
       }
     });
-    await FlutterBluePlus.startScan(timeout: timeout);
+    await FlutterBluePlus.startScan(
+        timeout: timeout, androidScanMode: AndroidScanMode.lowLatency);
     await Future.delayed(timeout);
     await FlutterBluePlus.stopScan();
     await sub.cancel();
