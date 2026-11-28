@@ -776,8 +776,8 @@ class _ActivityTab extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.only(top: 12),
               child: Text(
-                  'Steps/distance/calories layout is being validated — walk a '
-                  'bit and refresh to confirm the numbers.',
+                  'Distance & calories are reported by the ring (distance in m, '
+                  'calories from its stored profile). Walk and refresh to update.',
                   style: Txt.small.copyWith(color: RC.faint)),
             ),
           ],

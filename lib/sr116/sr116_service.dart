@@ -172,6 +172,11 @@ class SR116Service extends ChangeNotifier {
         await dev.requestMtu(512);
       } catch (_) {}
       final services = await dev.discoverServices();
+      // One-time GATT dump (chip/SUOTA recon): list every service + char UUID.
+      for (final s in services) {
+        debugPrint('SR116 GATT svc ${_short(s.uuid)} chars='
+            '${s.characteristics.map((c) => _short(c.uuid)).join(",")}');
+      }
       for (final s in services) {
         for (final c in s.characteristics) {
           switch (_short(c.uuid)) {
@@ -196,17 +201,26 @@ class SR116Service extends ChangeNotifier {
         // Dialog SUOTA service: read SUOTA_VERSION once to identify the chip
         // generation (firmware-mod recon). Read-only, harmless.
         if (_short(s.uuid) == SR116Uuids.suotaService) {
+          // SUOTA_MEM_INFO (6c53db25…) returns the memory device/type; read it
+          // alongside VERSION for chip recon. Log every attempt unconditionally.
+          const memInfoChar = '6c53db25-47a1-45fe-a022-7c92fb334fd4';
           for (final c in s.characteristics) {
-            if (_short(c.uuid) == SR116Uuids.suotaVersionChar) {
+            final cu = _short(c.uuid);
+            if (cu == SR116Uuids.suotaVersionChar || cu == memInfoChar) {
+              final name = cu == memInfoChar ? 'MEM_INFO' : 'VERSION';
+              final props = c.properties;
               try {
                 final v = await c.read();
-                if (v.isNotEmpty) {
+                final hex = v.map((b) => b.toRadixString(16).padLeft(2, '0'))
+                    .join(' ');
+                if (cu == SR116Uuids.suotaVersionChar && v.isNotEmpty) {
                   suotaVersion = v[0];
-                  debugPrint('SR116 SUOTA_VERSION=$suotaVersion '
-                      '(raw=[${v.map((b) => b.toRadixString(16).padLeft(2, '0')).join(' ')}])');
                 }
+                debugPrint('SR116 SUOTA_$name len=${v.length} raw=[$hex] '
+                    'read=${props.read} notify=${props.notify}');
               } catch (e) {
-                debugPrint('SR116 SUOTA_VERSION read failed: $e');
+                debugPrint('SR116 SUOTA_$name read failed '
+                    '(read=${props.read}): $e');
               }
             }
           }
@@ -361,22 +375,20 @@ class SR116Service extends ChangeNotifier {
             }
           }
           break;
-        case 0x1D: // current-day steps/distance/calories
-          // Layout decoded from a real packet (30 steps walked):
-          //   [4B LE ts][u16 flag][u16 steps][u32 distance][u16 calories]
+        case 0x1D: // current-day steps / calories / distance
+          // Layout re-derived from a real 1999-step packet (2026-11-28):
+          //   96 7c 0a 6b | 00 00 | cf 07 | 00 00 | 36 00 | 0d 06
+          //   [u32 ts][u16 flag][u16 steps][u16 reserved][u16 calories][u16 dist_m]
+          //   -> steps=1999, calories=54 kcal, distance=1549 m (~0.78 m/stride).
+          // NOTE: the earlier parser read distance@8 (always 0 -> "never updates")
+          // and showed distance@12 as calories (1549 -> absurd). Both fixed here.
+          // calories are computed on-ring from the stored user profile.
           debugPrint('SR116 raw 0x1D: '
               '${p.data.map((b) => b.toRadixString(16).padLeft(2, '0')).join(' ')}');
           if (p.data.length >= 14) {
-            int u32(int o) =>
-                p.data[o] |
-                (p.data[o + 1] << 8) |
-                (p.data[o + 2] << 16) |
-                (p.data[o + 3] << 24);
             int u16(int o) => p.data[o] | (p.data[o + 1] << 8);
-            // steps u16@6 (confirmed: 30, 277). distance u16@8, calories u16@12
-            // (provisional — both small samples, refine with a longer walk).
             store.setActivity(SR116Activity(
-                u16(6), u16(8), u16(12), DateTime.now()));
+                u16(6), u16(12), u16(10), DateTime.now()));
             if (!(_activityCompleter?.isCompleted ?? true)) {
               _activityCompleter!.complete(true);
             }
