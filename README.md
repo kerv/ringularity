@@ -10,7 +10,7 @@ The stock app (LoraFit) sends your voice recordings and health data to servers i
 
 - **🎙️ On-ring voice recording** — record on the ring (4-tap), sync the Opus clips over BLE, and the app decodes + transcribes them **100% locally** (Whisper `base`). Recordings are cleared from the ring once synced.
 - **🔒 Local-only transcription** — no cloud, no China, no account. Audio never leaves the phone.
-- **❤️ Health monitoring** — on-demand and periodic (5-min) Heart Rate & SpO₂, with R13-style history graphs (min / avg / max / resting + trend charts).
+- **❤️ Health monitoring** — on-demand and periodic (5-min) Heart Rate & SpO₂, with history graphs (min / avg / max / resting + trend charts).
 - **👣 Activity** — steps, distance, calories, and a sleep hypnogram.
 - **⏰ Auto-sync** — on connect, the app sets the ring's clock, pulls new recordings (auto-transcribing them), and syncs HR/SpO₂/sleep history.
 - **🎨 Clean dark UI** — tabbed shell: Record / Health / Activity / Settings.
@@ -25,7 +25,7 @@ The stock app (LoraFit) sends your voice recordings and health data to servers i
 | **Audio** | Opus, 16 kHz mono, 40-byte / 20 ms frames (~16 kbps) |
 | **Framing** | `FE FC | cmd(u16) | totalPkts(u16) | curPkt(u16) | len(u16) | data` (little-endian, magic `0xFCFE`) |
 
-Full protocol notes live in [`../SR116_README.md`](../SR116_README.md) and [`../SR116_PROTOCOL.md`](../SR116_PROTOCOL.md).
+Full protocol notes live in [`docs/sr116/SR116_README.md`](docs/sr116/SR116_README.md) and [`docs/sr116/SR116_PROTOCOL.md`](docs/sr116/SR116_PROTOCOL.md).
 
 ## 🛠️ Tech Stack
 
