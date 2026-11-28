@@ -36,7 +36,7 @@ Decompiling Janyun's own **Upmee 1.0.6** app and downloading the live firmware f
 ## 2. Permanent Local Paths (All Apps, Decompiles & Firmware)
 
 ### Downloaded Firmware & API Snapshots
-Directory: `/Users/kevin/Code/r13ring/sr116-research/firmware/`
+Directory: `sr116-research/firmware/`
 
 | File | Description |
 | :--- | :--- |
@@ -48,11 +48,11 @@ Directory: `/Users/kevin/Code/r13ring/sr116-research/firmware/`
 
 | App | Package & Version | Developer | APK / XAPK Path | Decompiled Path |
 | :--- | :--- | :--- | :--- | :--- |
-| **LoraFit** | `com.wq.lorafit` `1.1.18-gp` (vc 102) | Shenzhen Watch Fun (`深圳市沃奇互娱科技有限公司`) | `~/Downloads/LoraFit_1.1.18-gp_APKPure.xapk` | `/Users/kevin/Code/r13ring/lorafit-decompiled/` |
-| **Upmee** | `com.upmee.smartlife.jyhl` `1.0.6` (vc 72) | Shenzhen Janyun (`深圳市健云互联科技有限公司`, `jyhl.top`) | `/Users/kevin/Code/r13ring/sr116-research/apks/com.upmee.smartlife.jyhl_1.0.6.apk` | `/Users/kevin/Code/r13ring/sr116-research/decompiled/upmee-1.0.6/` (Java + `assets/index.android.bundle` Hermes v98 + `assets/app.config`) |
-| **JRing** | `com.jaga.ibraceletplus.jyring` `2.0.7` | Janyun / KeepRapid ecosystem | `/Users/kevin/Code/r13ring/sr116-research/apks/com.jaga.ibraceletplus.jyring_2.0.7.apk` | `/Users/kevin/Code/r13ring/sr116-research/decompiled/jyring-2.0.7/` |
-| **JYouPro** | `com.jaga.ibraceletplus.aigoband` `3.39.18` | Janyun / KeepRapid ecosystem | `/Users/kevin/Code/r13ring/sr116-research/apks/com.jaga.ibraceletplus.aigoband_3.39.18.apk` | `/Users/kevin/Code/r13ring/sr116-research/decompiled/jyoupro-3.39.18/` |
-| **ANotek** | `com.ailyworld.ailynote` `1.0.5-gp` | Shenzhen Watch Fun | `~/Downloads/ANotek_1.0.5-gp_APKPure.xapk` (extracted base APK at `sr116-research/apks/com.ailyworld.ailynote_1.0.5.apk`) | `/Users/kevin/Code/r13ring/sr116-research/decompiled/anotek-1.0.5/` |
+| **LoraFit** | `com.wq.lorafit` `1.1.18-gp` (vc 102) | Shenzhen Watch Fun (`深圳市沃奇互娱科技有限公司`) | `LoraFit_1.1.18-gp_APKPure.xapk` | `lorafit-decompiled/` |
+| **Upmee** | `com.upmee.smartlife.jyhl` `1.0.6` (vc 72) | Shenzhen Janyun (`深圳市健云互联科技有限公司`, `jyhl.top`) | `sr116-research/apks/com.upmee.smartlife.jyhl_1.0.6.apk` | `sr116-research/decompiled/upmee-1.0.6/` (Java + `assets/index.android.bundle` Hermes v98 + `assets/app.config`) |
+| **JRing** | `com.jaga.ibraceletplus.jyring` `2.0.7` | Janyun / KeepRapid ecosystem | `sr116-research/apks/com.jaga.ibraceletplus.jyring_2.0.7.apk` | `sr116-research/decompiled/jyring-2.0.7/` |
+| **JYouPro** | `com.jaga.ibraceletplus.aigoband` `3.39.18` | Janyun / KeepRapid ecosystem | `sr116-research/apks/com.jaga.ibraceletplus.aigoband_3.39.18.apk` | `sr116-research/decompiled/jyoupro-3.39.18/` |
+| **ANotek** | `com.ailyworld.ailynote` `1.0.5-gp` | Shenzhen Watch Fun | `ANotek_1.0.5-gp_APKPure.xapk` (extracted base APK at `sr116-research/apks/com.ailyworld.ailynote_1.0.5.apk`) | `sr116-research/decompiled/anotek-1.0.5/` |
 
 Upstream APK sources used (for future updates):
 * **Upmee:** `https://jyhl.top/upmee/` → Tencent MyApp mobile link `https://a.app.qq.com/o/simple.jsp?pkgname=com.upmee.smartlife.jyhl` (direct `imtt.dd.qq.com` APK URL, no Cloudflare)

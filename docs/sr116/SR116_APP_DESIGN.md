@@ -1,7 +1,7 @@
 # SR116 — Ringularity App Integration Design (sketch)
 
 > **Design sketch only — no code yet.** Companion to `SR116_README.md` (protocol/privacy facts).
-> Target app: `~/Code/r13ring/colmi-companion` (Flutter, branch `r13-support`,
+> Target app: `colmi-companion` (Flutter, branch `r13-support`,
 > `flutter_blue_plus` + `provider` + `path_provider`). Everything here is provisional until the
 > ring arrives; items depending on live packets are tagged **[CONFIRM w/ ring]** (see README §9).
 

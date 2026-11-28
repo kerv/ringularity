@@ -331,9 +331,9 @@ their cloud STT tuning and their OTA firmware feed (§7) — both replaceable.
 
 ## 10. Reproduction / artifact locations
 
-- APK: `~/Downloads/LoraFit_1.1.18-gp_APKPure.xapk` (xapk bundle: base `com.wq.lorafit.apk` +
+- APK: `LoraFit_1.1.18-gp_APKPure.xapk` (xapk bundle: base `com.wq.lorafit.apk` +
   `config.armeabi_v7a.apk` native libs + `config.hdpi.apk`).
-- Decompiler: `jadx 1.5.6` at `~/Code/r13ring/ectri-research/jadx/bin/jadx` (Java 17).
+- Decompiler: `jadx 1.5.6` at `ectri-research/jadx/bin/jadx` (Java 17).
 - Decompile cmd: `jadx -d <out> --no-res -j 4 com.wq.lorafit.apk` (173 partial-fail methods, normal).
 - Working decompile was in the session scratchpad (**ephemeral** — re-run from the APK in Downloads
   to regenerate). Key files: `defpackage/c97.java`, `defpackage/ba7.java`,
