@@ -1758,12 +1758,10 @@ class _SettingsTab extends StatelessWidget {
                   subtitle: Text(
                       svc.isConnected
                           ? 'Ring measures HR all day on its own'
-                          : 'Connect the ring to change this',
+                          : 'Applies next time the ring connects',
                       style: Txt.small),
                   value: context.watch<SR116Store>().autoHr,
-                  onChanged: svc.isConnected
-                      ? (v) => svc.setAutoHeartRate(v)
-                      : null,
+                  onChanged: (v) => svc.setAutoHeartRate(v),
                 ),
                 const Divider(color: RC.line, height: 1),
                 SwitchListTile(

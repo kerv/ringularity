@@ -327,9 +327,11 @@ class SR116Service extends ChangeNotifier {
       try {
         await _write34(sr116DeviceInfo());
         await _write34(sr116SetAppInfo(store.appId)); // bind ring to this app
+        await _write34(sr116SetAppRunningInfo(0)); // app active (LoraFit parity)
         await _write34(sr116QueryDeviceFeature()); // -> caps on cmd 0x37
         await _write34(sr116QueryAudioState()); // -> recording state on cmd 0x2F
         await sendUserProfile(); // so calorie/distance math uses real body data
+        if (store.autoHr) await _sendAutoHr(); // apply the stored auto-HR pref
         await _write34(sr116BlinkLed(1)); // visible "connected" confirmation
       } catch (_) {}
       _startAutoSync();
@@ -840,16 +842,25 @@ class SR116Service extends ChangeNotifier {
 
   /// Enable/disable the ring's built-in auto heart-rate (all day, every
   /// [intervalMin] minutes) — like the R13's periodic HR.
+  /// Toggle auto heart-rate. Settable any time: the preference is stored now and
+  /// pushed to the ring the next time it connects (this ring disconnects when
+  /// idle, so settings can't require a live link).
   Future<void> setAutoHeartRate(bool enable, {int intervalMin = 5}) async {
-    if (!isConnected) {
-      if (!await connect()) return;
-    }
-    await _write34(sr116BuildPacket(SR116Cmd.setAutoHr,
-        data: [0, 0, 23, 59, enable ? 1 : 0, intervalMin]));
     store.autoHr = enable;
     store.save();
-    _set(SR116Status.connected,
-        enable ? 'Auto heart rate on (every ${intervalMin}m).' : 'Auto heart rate off.');
+    if (isConnected) {
+      await _sendAutoHr();
+      _set(SR116Status.connected,
+          enable ? 'Auto heart rate on (every ${intervalMin}m).' : 'Auto heart rate off.');
+    }
+  }
+
+  Future<void> _sendAutoHr() async {
+    if (_write == null) return;
+    try {
+      await _write34(sr116BuildPacket(SR116Cmd.setAutoHr,
+          data: [0, 0, 23, 59, store.autoHr ? 1 : 0, 5]));
+    } catch (_) {}
   }
 
   // ------------------------------------------------------------ health

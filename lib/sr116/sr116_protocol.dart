@@ -145,6 +145,12 @@ Uint8List sr116StopOfflineRecord() =>
 /// Keep-alive the ring expects while recording-storage is enabled.
 Uint8List sr116AppHeartbeat() => sr116BuildPacket(SR116Cmd.appHeartbeat);
 
+/// Tell the ring the app is active/foregrounded (LoraFit sends this on connect
+/// and on resume; the ring uses it to decide how long to hold the connection).
+Uint8List sr116SetAppRunningInfo(int status) => sr116BuildPacket(
+    SR116Cmd.setAppRunningInfo,
+    data: [status & 0xff, (status >> 8) & 0xff, (status >> 16) & 0xff, (status >> 24) & 0xff]);
+
 /// Pair/bind: register this app with the ring so it knows which app owns it
 /// (same mechanism LoraFit uses). [appId] is a stable 12-byte id.
 Uint8List sr116SetAppInfo(List<int> appId) =>
