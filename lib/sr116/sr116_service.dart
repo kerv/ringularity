@@ -12,7 +12,6 @@ import 'package:opus_dart/opus_dart.dart';
 import 'package:opus_flutter/opus_flutter.dart' as opus_flutter;
 import 'package:path_provider/path_provider.dart';
 
-import '../r13/r13_store.dart' show SleepSegment;
 import 'sr116_protocol.dart';
 import 'sr116_store.dart';
 import 'sr116_transcriber.dart';

@@ -1,8 +1,9 @@
 import 'dart:math';
+import 'dart:ui';
 
 import 'package:flutter/material.dart';
 
-import '../r13_store.dart';
+import 'sr116_store.dart';
 
 class RC {
   static const bg = Color(0xFF0D1015);
@@ -41,12 +42,12 @@ class RC {
       };
 }
 
-ThemeData r13Theme() {
+ThemeData sr116Theme() {
   final base = ThemeData(
     useMaterial3: true,
     brightness: Brightness.dark,
     colorScheme: ColorScheme.fromSeed(
-      seedColor: RC.readiness,
+      seedColor: RC.hrv,
       brightness: Brightness.dark,
       surface: RC.bg,
     ),
@@ -57,7 +58,7 @@ ThemeData r13Theme() {
     dividerColor: RC.line,
     navigationBarTheme: NavigationBarThemeData(
       backgroundColor: RC.bg,
-      indicatorColor: RC.readiness.withValues(alpha: 0.16),
+      indicatorColor: RC.hrv.withValues(alpha: 0.16),
       surfaceTintColor: Colors.transparent,
       height: 68,
       labelTextStyle: WidgetStateProperty.resolveWith((s) => TextStyle(
@@ -65,15 +66,7 @@ ThemeData r13Theme() {
           fontWeight: FontWeight.w600,
           color: s.contains(WidgetState.selected) ? RC.text : RC.faint)),
       iconTheme: WidgetStateProperty.resolveWith((s) => IconThemeData(
-          color: s.contains(WidgetState.selected) ? RC.readiness : RC.faint)),
-    ),
-    sliderTheme: const SliderThemeData(
-        activeTrackColor: RC.readiness, thumbColor: RC.readiness),
-    switchTheme: SwitchThemeData(
-      thumbColor: WidgetStateProperty.resolveWith(
-          (s) => s.contains(WidgetState.selected) ? RC.bg : RC.muted),
-      trackColor: WidgetStateProperty.resolveWith(
-          (s) => s.contains(WidgetState.selected) ? RC.readiness : RC.cardHi),
+          color: s.contains(WidgetState.selected) ? RC.hrv : RC.faint)),
     ),
     snackBarTheme: const SnackBarThemeData(
         backgroundColor: RC.cardHi,
@@ -107,13 +100,10 @@ class Txt {
       fontFeatures: const [FontFeature.tabularFigures()]);
 }
 
-/// Background with a soft glow at the top.
 class GlowBackground extends StatelessWidget {
-  const GlowBackground(
-      {super.key, required this.child, this.tint = RC.readiness});
+  const GlowBackground({super.key, required this.child, this.tint = RC.hrv});
   final Widget child;
   final Color tint;
-
   @override
   Widget build(BuildContext context) => DecoratedBox(
         decoration: BoxDecoration(
@@ -136,7 +126,6 @@ class RCard extends StatelessWidget {
   final Widget child;
   final VoidCallback? onTap;
   final EdgeInsets padding;
-
   @override
   Widget build(BuildContext context) => Material(
         color: RC.card,
@@ -170,7 +159,6 @@ class SectionTitle extends StatelessWidget {
       );
 }
 
-/// Circular score gauge.
 class ScoreRing extends StatelessWidget {
   const ScoreRing(
       {super.key,
@@ -186,7 +174,6 @@ class ScoreRing extends StatelessWidget {
   final double stroke;
   final String? label;
   final Widget? center;
-
   @override
   Widget build(BuildContext context) => Column(
         mainAxisSize: MainAxisSize.min,
@@ -222,7 +209,6 @@ class _RingPainter extends CustomPainter {
   final double t;
   final Color color;
   final double stroke;
-
   @override
   void paint(Canvas canvas, Size size) {
     final r = Rect.fromLTWH(
@@ -258,45 +244,6 @@ class _RingPainter extends CustomPainter {
   bool shouldRepaint(_RingPainter o) => o.t != t || o.color != color;
 }
 
-/// Thin horizontal bar used for score contributors.
-class ContributorBar extends StatelessWidget {
-  const ContributorBar(
-      {super.key,
-      required this.label,
-      required this.detail,
-      required this.score,
-      required this.color});
-  final String label;
-  final String detail;
-  final int score;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: 10),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(children: [
-              Expanded(child: Text(label, style: Txt.body)),
-              Text(detail, style: Txt.small),
-            ]),
-            const SizedBox(height: 8),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(4),
-              child: LinearProgressIndicator(
-                value: score / 100,
-                minHeight: 5,
-                backgroundColor: color.withValues(alpha: 0.12),
-                valueColor:
-                    AlwaysStoppedAnimation(score < 50 ? RC.stress : color),
-              ),
-            ),
-          ],
-        ),
-      );
-}
-
 /// Minimal line for small trend previews.
 class Sparkline extends StatelessWidget {
   const Sparkline(this.values,
@@ -304,7 +251,6 @@ class Sparkline extends StatelessWidget {
   final List<double> values;
   final Color color;
   final double height;
-
   @override
   Widget build(BuildContext context) => SizedBox(
         height: height,
@@ -317,7 +263,6 @@ class _SparkPainter extends CustomPainter {
   _SparkPainter(this.v, this.color);
   final List<double> v;
   final Color color;
-
   @override
   void paint(Canvas canvas, Size size) {
     if (v.length < 2) return;
@@ -360,7 +305,6 @@ class Hypnogram extends StatelessWidget {
   const Hypnogram(this.segments, {super.key, this.height = 120});
   final List<SleepSegment> segments;
   final double height;
-
   @override
   Widget build(BuildContext context) => SizedBox(
         height: height,
@@ -372,14 +316,12 @@ class Hypnogram extends StatelessWidget {
 class _HypnoPainter extends CustomPainter {
   _HypnoPainter(this.s);
   final List<SleepSegment> s;
-
   static int _row(int stage) => switch (stage) {
         3 => 0,
         4 => 1,
         2 => 2,
         _ => 3,
       };
-
   @override
   void paint(Canvas canvas, Size size) {
     if (s.isEmpty) return;

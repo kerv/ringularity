@@ -8,7 +8,26 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
-import '../r13/r13_store.dart' show SleepSegment;
+/// A sleep stage block. 1 deep, 2 light, 3 awake, 4 REM.
+class SleepSegment {
+  SleepSegment(this.start, this.end, this.stage);
+  final DateTime start;
+  final DateTime end;
+  final int stage;
+  Duration get duration => end.difference(start);
+  Map<String, dynamic> toJson() => {
+        's': start.millisecondsSinceEpoch,
+        'e': end.millisecondsSinceEpoch,
+        'k': stage,
+      };
+  static SleepSegment fromJson(Map<String, dynamic> j) => SleepSegment(
+      DateTime.fromMillisecondsSinceEpoch(j['s']),
+      DateTime.fromMillisecondsSinceEpoch(j['e']),
+      j['k']);
+}
+
+String dayKey(DateTime d) =>
+    '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
 
 class SR116Activity {
   SR116Activity(this.steps, this.distanceM, this.calories, this.at);

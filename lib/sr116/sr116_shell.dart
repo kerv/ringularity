@@ -1,11 +1,13 @@
-// SR116 recorder-ring experience, styled to match the R13 (shared RC design
-// system). Tabs: Record · Health · Activity · Settings. Fully on-device.
+// SR116 recorder-ring experience. Tabs: Record · Health · Activity · Settings.
+// Fully on-device.
+import 'dart:math';
+
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
-import '../r13/ui/r13_theme.dart';
+import 'sr116_theme.dart';
 import 'sr116_service.dart';
 import 'sr116_store.dart';
 import 'sr116_transcriber.dart';
@@ -35,7 +37,7 @@ class _SR116ShellState extends State<SR116Shell> {
             statusBarColor: Colors.transparent,
             systemNavigationBarColor: RC.bg),
         child: Theme(
-          data: r13Theme(),
+          data: sr116Theme(),
           child: Scaffold(
             backgroundColor: RC.bg,
             body: IndexedStack(index: index, children: const [
@@ -177,7 +179,7 @@ class _RecordTab extends StatelessWidget {
         child: ListView(
           padding: const EdgeInsets.fromLTRB(20, 0, 20, 32),
           children: [
-            const _Header(eyebrow: 'SR116 Recorder', title: 'Recordings', back: true),
+            const _Header(eyebrow: 'SR116 Recorder', title: 'Recordings'),
             const SizedBox(height: 24),
             RCard(
               onTap: syncing ? null : () => svc.syncRecordings(),
@@ -350,13 +352,26 @@ class _RecordingCardState extends State<_RecordingCard> {
 // ---------------------------------------------------------------- Health tab
 class _HealthTab extends StatelessWidget {
   const _HealthTab();
+
+  // Most recent ~24h of readings (relative to the newest), oldest-first for
+  // charting — robust to the ring's clock being off.
+  static List<SR116Reading> _recent(List<SR116Reading> all) {
+    if (all.isEmpty) return [];
+    final newest = all.first.at;
+    final out = all
+        .where((r) => newest.difference(r.at).inHours < 24)
+        .toList()
+      ..sort((a, b) => a.at.compareTo(b.at));
+    return out;
+  }
+
   @override
   Widget build(BuildContext context) {
     final svc = context.watch<SR116Service>();
     final store = context.watch<SR116Store>();
     final busy = svc.status == SR116Status.measuring;
-    final hrSpark =
-        store.heartRate.take(20).map((e) => e.value.toDouble()).toList().reversed.toList();
+    final hr = _recent(store.heartRate);
+    final sp = _recent(store.spo2);
     return GlowBackground(
       tint: RC.heart,
       child: SafeArea(
@@ -394,26 +409,37 @@ class _HealthTab extends StatelessWidget {
               ),
             ]),
             const _StatusLine(),
-            if (hrSpark.length > 1) ...[
-              const SectionTitle('Heart rate trend'),
-              RCard(child: Sparkline(hrSpark, color: RC.heart, height: 60)),
+            if (hr.length > 1) ...[
+              SectionTitle('Heart rate',
+                  trailing: Text('${hr.length} readings', style: Txt.small)),
+              _StatsRow(
+                  values: hr.map((e) => e.value).toList(),
+                  unit: 'bpm',
+                  color: RC.heart,
+                  resting: true),
+              const SizedBox(height: 12),
+              RCard(
+                  padding: const EdgeInsets.fromLTRB(8, 16, 12, 8),
+                  child: _TrendChart(data: hr, color: RC.heart)),
             ],
-            const SectionTitle('History'),
-            ...store.heartRate.take(40).map((h) => _ReadingRow(
-                icon: Icons.favorite_rounded,
-                color: RC.heart,
-                text: '${h.value} bpm',
-                at: h.at)),
-            ...store.spo2.take(40).map((h) => _ReadingRow(
-                icon: Icons.bloodtype_rounded,
-                color: RC.oxygen,
-                text: '${h.value} %',
-                at: h.at)),
+            if (sp.length > 1) ...[
+              const SectionTitle('Blood oxygen'),
+              _StatsRow(
+                  values: sp.map((e) => e.value).toList(),
+                  unit: '%',
+                  color: RC.oxygen),
+              const SizedBox(height: 12),
+              RCard(
+                  padding: const EdgeInsets.fromLTRB(8, 16, 12, 8),
+                  child:
+                      _TrendChart(data: sp, color: RC.oxygen, floor: 85, ceil: 100)),
+            ],
             if (store.heartRate.isEmpty && store.spo2.isEmpty)
               Padding(
-                padding: const EdgeInsets.symmetric(vertical: 24),
+                padding: const EdgeInsets.symmetric(vertical: 40),
                 child: Center(
-                    child: Text('Wear the ring, then measure.',
+                    child: Text(
+                        'Wear the ring — HR logs every 5 min and syncs here.',
                         style: Txt.small)),
               ),
           ],
@@ -421,6 +447,170 @@ class _HealthTab extends StatelessWidget {
       ),
     );
   }
+}
+
+/// A row of stat tiles (min / avg / max [/ resting]).
+class _StatsRow extends StatelessWidget {
+  const _StatsRow(
+      {required this.values,
+      required this.unit,
+      required this.color,
+      this.resting = false});
+  final List<int> values;
+  final String unit;
+  final Color color;
+  final bool resting;
+
+  @override
+  Widget build(BuildContext context) {
+    if (values.isEmpty) return const SizedBox.shrink();
+    final mn = values.reduce(min);
+    final mx = values.reduce(max);
+    final avg = (values.reduce((a, b) => a + b) / values.length).round();
+    final sorted = [...values]..sort();
+    final rest = sorted[(sorted.length * 0.08).floor().clamp(0, sorted.length - 1)];
+    final tiles = <Widget>[
+      _StatTile('MIN', '$mn', unit, RC.oxygen),
+      _StatTile('AVG', '$avg', unit, color),
+      _StatTile('MAX', '$mx', unit, RC.stress),
+      if (resting) _StatTile('RESTING', '$rest', unit, RC.readiness),
+    ];
+    return Row(children: [for (final t in tiles) Expanded(child: t)]);
+  }
+}
+
+class _StatTile extends StatelessWidget {
+  const _StatTile(this.label, this.value, this.unit, this.color);
+  final String label, value, unit;
+  final Color color;
+  @override
+  Widget build(BuildContext context) => Container(
+        margin: const EdgeInsets.all(4),
+        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 4),
+        decoration: BoxDecoration(
+          color: RC.card,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: RC.line.withValues(alpha: 0.6)),
+        ),
+        child: Column(children: [
+          Text(label, style: Txt.eyebrow.copyWith(fontSize: 10)),
+          const SizedBox(height: 6),
+          Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.baseline,
+              textBaseline: TextBaseline.alphabetic,
+              children: [
+                Text(value, style: Txt.big(color, 24)),
+                const SizedBox(width: 2),
+                Text(unit, style: Txt.small.copyWith(fontSize: 10)),
+              ]),
+        ]),
+      );
+}
+
+/// Line chart with min/avg/max gridlines + time axis (custom-painted).
+class _TrendChart extends StatelessWidget {
+  const _TrendChart(
+      {required this.data, required this.color, this.floor, this.ceil});
+  final List<SR116Reading> data;
+  final Color color;
+  final double? floor, ceil;
+  @override
+  Widget build(BuildContext context) => SizedBox(
+        height: 170,
+        child: CustomPaint(
+            size: Size.infinite,
+            painter: _TrendPainter(data, color, floor, ceil)),
+      );
+}
+
+class _TrendPainter extends CustomPainter {
+  _TrendPainter(this.data, this.color, this.floor, this.ceil);
+  final List<SR116Reading> data;
+  final Color color;
+  final double? floor, ceil;
+
+  void _label(Canvas c, String s, Offset o, Color col, [double size = 10]) {
+    final tp = TextPainter(
+        text: TextSpan(text: s, style: TextStyle(color: col, fontSize: size)),
+        textDirection: TextDirection.ltr)
+      ..layout();
+    tp.paint(c, o);
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (data.length < 2) return;
+    final vals = data.map((e) => e.value.toDouble()).toList();
+    final t0 = data.first.at.millisecondsSinceEpoch.toDouble();
+    final t1 = data.last.at.millisecondsSinceEpoch.toDouble();
+    final span = (t1 - t0) == 0 ? 1.0 : (t1 - t0);
+    var lo = floor ?? vals.reduce(min) - 3;
+    var hi = ceil ?? vals.reduce(max) + 3;
+    if (hi - lo < 1) hi = lo + 1;
+    final avg = vals.reduce((a, b) => a + b) / vals.length;
+    const padL = 30.0, padR = 6.0, padT = 6.0, padB = 20.0;
+    final cw = size.width - padL - padR, ch = size.height - padT - padB;
+    double x(double ms) => padL + (ms - t0) / span * cw;
+    double y(double v) => padT + (1 - (v - lo) / (hi - lo)) * ch;
+
+    final grid = Paint()
+      ..color = RC.line.withValues(alpha: 0.4)
+      ..strokeWidth = 1;
+    for (final gv in {lo, avg, hi}) {
+      final yy = y(gv);
+      canvas.drawLine(Offset(padL, yy), Offset(size.width - padR, yy), grid);
+      _label(canvas, gv.round().toString(), Offset(0, yy - 6), RC.faint);
+    }
+
+    final linePath = Path();
+    final fillPath = Path();
+    for (var i = 0; i < data.length; i++) {
+      final px = x(data[i].at.millisecondsSinceEpoch.toDouble());
+      final py = y(vals[i]);
+      if (i == 0) {
+        linePath.moveTo(px, py);
+        fillPath.moveTo(px, size.height - padB);
+        fillPath.lineTo(px, py);
+      } else {
+        linePath.lineTo(px, py);
+        fillPath.lineTo(px, py);
+      }
+    }
+    fillPath.lineTo(x(t1), size.height - padB);
+    fillPath.close();
+    canvas.drawPath(
+        fillPath,
+        Paint()
+          ..shader = LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [color.withValues(alpha: 0.22), Colors.transparent],
+          ).createShader(Rect.fromLTWH(padL, padT, cw, ch)));
+    canvas.drawPath(
+        linePath,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2.5
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round
+          ..color = color);
+
+    void timeLabel(double ms) {
+      final d = DateTime.fromMillisecondsSinceEpoch(ms.toInt());
+      final s = '${d.hour.toString().padLeft(2, '0')}:'
+          '${d.minute.toString().padLeft(2, '0')}';
+      final px = x(ms).clamp(padL, size.width - padR - 28);
+      _label(canvas, s, Offset(px, size.height - 14), RC.faint);
+    }
+
+    timeLabel(t0);
+    timeLabel((t0 + t1) / 2);
+    timeLabel(t1);
+  }
+
+  @override
+  bool shouldRepaint(_TrendPainter o) => o.data != data;
 }
 
 class _MetricCard extends StatelessWidget {
