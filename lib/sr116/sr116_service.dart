@@ -229,8 +229,15 @@ class SR116Service extends ChangeNotifier {
         final n = r.advertisementData.advName;
         final isRing = n.toUpperCase().startsWith('SR116') ||
             r.advertisementData.serviceUuids.any((g) => _short(g) == 'fef5');
-        // Only ever connect to the ring we paired with.
-        if (isRing && r.device.remoteId.str == store.pairedRingId) found ??= r;
+        // Match the paired ring by address OR by name. BLE rings often rotate
+        // their advertised address, which breaks an address-only match even
+        // though the ring is right there — the name (SR116-xxxx) is stable and
+        // unique per ring, so fall back to it.
+        final mine = r.device.remoteId.str == store.pairedRingId ||
+            (store.pairedRingName != null &&
+                n.isNotEmpty &&
+                n == store.pairedRingName);
+        if (isRing && mine) found ??= r;
       }
     });
     await FlutterBluePlus.startScan(timeout: const Duration(seconds: 10));
@@ -328,6 +335,12 @@ class SR116Service extends ChangeNotifier {
         if (s == BluetoothConnectionState.disconnected) _onDisconnected();
       });
       _device = dev;
+      // Refresh the remembered address (helps when it is stable; harmless if it
+      // rotates — we also match by name).
+      if (dev.remoteId.str != store.pairedRingId) {
+        store.pairedRingId = dev.remoteId.str;
+        store.save();
+      }
       await _ensureOpus();
       _decoder ??= SimpleOpusDecoder(sampleRate: 16000, channels: 1);
       _set(SR116Status.connected, 'Connected to $deviceName');
