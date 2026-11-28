@@ -60,7 +60,6 @@ class SR116Service extends ChangeNotifier {
   SR116Service(this.store);
   final SR116Store store;
 
-  static bool _opusReady = false;
   static Future<void>? _opusInit;
 
   BluetoothDevice? _device;
@@ -190,7 +189,6 @@ class SR116Service extends ChangeNotifier {
   static Future<void> _ensureOpus() {
     return _opusInit ??= () async {
       initOpus(await opus_flutter.load());
-      _opusReady = true;
     }();
   }
 

@@ -110,7 +110,7 @@ List<SleepSegment> lastNightSegments(List<SleepSegment> allRaw,
     }
     final m = s.stage; // raw motion level
     final h = nearHr(s.start) ?? baseline;
-    final variable = prevHr != null && (h - prevHr!).abs() >= 7;
+    final variable = prevHr != null && (h - prevHr).abs() >= 7;
     int canon;
     if (m >= 3) {
       canon = h >= baseline + 13 ? 3 : 2; // awake (motion + HR spike) else light

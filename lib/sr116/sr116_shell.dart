@@ -84,10 +84,9 @@ class _SR116ShellState extends State<SR116Shell> {
 
 // ---------------------------------------------------------------- shared bits
 class _Header extends StatelessWidget {
-  const _Header({required this.eyebrow, required this.title, this.back = false});
+  const _Header({required this.eyebrow, required this.title});
   final String eyebrow;
   final String title;
-  final bool back;
   @override
   Widget build(BuildContext context) {
     final svc = context.watch<SR116Service>();
@@ -105,19 +104,6 @@ class _Header extends StatelessWidget {
         Padding(
           padding: const EdgeInsets.only(top: 12),
           child: Row(children: [
-            if (back)
-              Padding(
-                padding: const EdgeInsets.only(right: 6),
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(20),
-                  onTap: () => Navigator.of(context).maybePop(),
-                  child: const Padding(
-                    padding: EdgeInsets.all(6),
-                    child: Icon(Icons.arrow_back_ios_new_rounded,
-                        size: 18, color: RC.muted),
-                  ),
-                ),
-              ),
             Container(
               padding:
                   const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
@@ -215,10 +201,16 @@ class _RecordTab extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(syncing ? 'Syncing…' : 'Sync from ring',
+                      Text(
+                          !store.isPaired
+                              ? 'Pair your ring'
+                              : (syncing ? 'Syncing…' : 'Sync from ring'),
                           style: Txt.h2),
                       const SizedBox(height: 4),
-                      Text('4-tap the ring to record (green LED), then sync.',
+                      Text(
+                          !store.isPaired
+                              ? 'Go to Settings → Pair a ring to get started.'
+                              : '4-tap the ring to record (green LED), then sync.',
                           style: Txt.small),
                     ],
                   ),
@@ -226,7 +218,19 @@ class _RecordTab extends StatelessWidget {
               ]),
             ),
             const _StatusLine(),
-            const SectionTitle('Recordings'),
+            SectionTitle('Recordings',
+                trailing: store.recordings.isEmpty
+                    ? null
+                    : Builder(builder: (_) {
+                        final t = store.recordings
+                            .fold<double>(0, (s, r) => s + r.durationSec)
+                            .round();
+                        final mmss = t >= 3600
+                            ? '${t ~/ 3600}h ${(t % 3600) ~/ 60}m'
+                            : '${t ~/ 60}m ${t % 60}s';
+                        return Text('${store.recordings.length} · $mmss',
+                            style: Txt.small);
+                      })),
             if (store.recordings.isEmpty)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 40),
@@ -673,28 +677,6 @@ class _MetricCard extends StatelessWidget {
       ]),
     );
   }
-}
-
-class _ReadingRow extends StatelessWidget {
-  const _ReadingRow(
-      {required this.icon,
-      required this.color,
-      required this.text,
-      required this.at});
-  final IconData icon;
-  final Color color;
-  final String text;
-  final DateTime at;
-  @override
-  Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.symmetric(vertical: 6),
-        child: Row(children: [
-          Icon(icon, color: color, size: 18),
-          const SizedBox(width: 12),
-          Expanded(child: Text(text, style: Txt.body)),
-          Text(ago(at), style: Txt.small),
-        ]),
-      );
 }
 
 // ---------------------------------------------------------------- Activity tab
@@ -1178,15 +1160,16 @@ class _SleepGraphState extends State<_SleepGraph> {
     SleepSegment? selSeg;
     int? selHr;
     if (_fx != null && totalMs > 0) {
-      selT = start.add(Duration(milliseconds: (_fx! * totalMs).round()));
+      final t = start.add(Duration(milliseconds: (_fx! * totalMs).round()));
+      selT = t;
       selSeg = night.firstWhere(
-          (s) => !selT!.isBefore(s.start) && selT!.isBefore(s.end),
+          (s) => !t.isBefore(s.start) && t.isBefore(s.end),
           orElse: () => night.last);
       if (widget.hr.isNotEmpty) {
         SR116Reading? best;
         var bestD = 1 << 30;
         for (final r in widget.hr) {
-          final d = r.at.difference(selT!).inSeconds.abs();
+          final d = r.at.difference(t).inSeconds.abs();
           if (d < bestD) {
             bestD = d;
             best = r;
