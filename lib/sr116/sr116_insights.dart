@@ -184,7 +184,7 @@ class HealthInsights {
     final maxHr = hrVals.isEmpty ? null : hrVals.reduce((a, b) => a > b ? a : b);
     final avgSpo2 = _avg(spVals);
     final minSpo2 = spVals.isEmpty ? null : spVals.reduce((a, b) => a < b ? a : b);
-    final steps = store.activity?.steps;
+    final steps = store.activity == null ? null : store.todaySteps;
 
     final sleepScore = _sleepScore(sb);
     final heartScore = _heartScore(restingHr, avgSpo2, minSpo2);

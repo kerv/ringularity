@@ -94,7 +94,32 @@ class SR116Store extends ChangeNotifier {
   final List<SR116Reading> heartRate = [];
   final List<SR116Reading> spo2 = [];
   SR116Activity? activity;
+  // Daily step rollover — guarantees a midnight reset even if the ring's own
+  // counter doesn't (it over-counts hand motion and only got a correct clock on
+  // 2026-11-27). Works whether the ring resets at its midnight or keeps a
+  // running total.
+  int _stepBaseline = 0; // ring count at the start of today
+  String _stepBaselineDay = '';
+  int _stepPrevDayLast = 0; // last ring count seen on the previous tracked day
   List<SleepSegment> sleep = [];
+
+  int get todaySteps {
+    final a = activity;
+    if (a == null) return 0;
+    return (a.steps - _stepBaseline).clamp(0, 1 << 30);
+  }
+
+  int get todayDistanceM {
+    final a = activity;
+    if (a == null || a.steps == 0) return 0;
+    return (a.distanceM * todaySteps / a.steps).round();
+  }
+
+  int get todayCalories {
+    final a = activity;
+    if (a == null || a.steps == 0) return 0;
+    return (a.calories * todaySteps / a.steps).round();
+  }
   bool autoTranscribe = true;
   bool autoHr = false;
   // Wearer profile the ring uses to compute calories/distance (setUserInfo 0x02).
@@ -150,6 +175,9 @@ class SR116Store extends ChangeNotifier {
         profileAge = j['pAge'];
         profileHeightCm = j['pHeight'];
         profileWeightKg = j['pWeight'];
+        _stepBaseline = j['stBase'] ?? 0;
+        _stepBaselineDay = j['stBaseDay'] ?? '';
+        _stepPrevDayLast = j['stPrev'] ?? 0;
       }
     } catch (e) {
       debugPrint('SR116Store load failed: $e');
@@ -170,6 +198,9 @@ class SR116Store extends ChangeNotifier {
         'pAge': profileAge,
         'pHeight': profileHeightCm,
         'pWeight': profileWeightKg,
+        'stBase': _stepBaseline,
+        'stBaseDay': _stepBaselineDay,
+        'stPrev': _stepPrevDayLast,
       };
 
   void setProfile(
@@ -191,7 +222,25 @@ class SR116Store extends ChangeNotifier {
 
   void setActivity(SR116Activity a) {
     activity = a;
+    _rollStep(a.steps, a.at);
     save();
+  }
+
+  // Maintain the daily baseline so todaySteps resets at local midnight.
+  void _rollStep(int raw, DateTime at) {
+    final day = dayKey(at.toLocal());
+    if (_stepBaselineDay.isEmpty) {
+      _stepBaselineDay = day;
+      _stepBaseline = 0;
+    } else if (day != _stepBaselineDay) {
+      // New day: if the ring's count dropped it reset too (start at 0),
+      // otherwise subtract yesterday's final count so today begins at zero.
+      _stepBaseline = raw < _stepPrevDayLast ? 0 : _stepPrevDayLast;
+      _stepBaselineDay = day;
+    } else if (raw < _stepBaseline) {
+      _stepBaseline = raw; // ring reset mid-day — rebase
+    }
+    _stepPrevDayLast = raw;
   }
 
   void setSleep(List<SleepSegment> segs) {

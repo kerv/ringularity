@@ -1169,13 +1169,13 @@ class _ActivityTab extends StatelessWidget {
                 ScoreRing(
                   value: a == null
                       ? 0
-                      : ((a.steps / goal) * 100).clamp(0, 100).round(),
+                      : ((store.todaySteps / goal) * 100).clamp(0, 100).round(),
                   color: RC.activity,
                   size: 104,
                   center: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Text('${a?.steps ?? 0}', style: Txt.big(RC.text, 24)),
+                      Text('${store.todaySteps}', style: Txt.big(RC.text, 24)),
                       Text('steps', style: Txt.small),
                     ],
                   ),
@@ -1186,10 +1186,10 @@ class _ActivityTab extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       _stat('Distance',
-                          '${((a?.distanceM ?? 0) / 1000).toStringAsFixed(2)} km',
+                          '${(store.todayDistanceM / 1000).toStringAsFixed(2)} km',
                           RC.oxygen),
                       const SizedBox(height: 14),
-                      _stat('Calories', '${a?.calories ?? 0} kcal', RC.heart),
+                      _stat('Calories', '${store.todayCalories} kcal', RC.heart),
                       const SizedBox(height: 14),
                       _stat('Goal', '$goal steps', RC.muted),
                     ],
