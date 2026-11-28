@@ -14,23 +14,89 @@ class _StageMap {
   static bool isAwake(int s) => s == 3;
   static bool isDeep(int s) => s == 1;
   static bool isRem(int s) => s == 4;
-  static bool isLight(int s) => s == 2;
 }
 
-/// The most recent sleep session — contiguous segments, where a gap > 3h starts
-/// a new night — with the leading pre-sleep stretch trimmed (the ring logs
-/// evening sedentary time as "light"; drop everything before the first real
-/// stage change so the night starts at sleep onset, not bedtime wear).
-List<SleepSegment> lastNightSegments(List<SleepSegment> all) {
-  if (all.isEmpty) return const [];
-  final segs = [...all]..sort((a, b) => a.start.compareTo(b.start));
-  final night = <SleepSegment>[segs.last];
+/// Turn the ring's raw per-5-min MOTION log (segment.stage = raw byte 6, 0 =
+/// stillest) into a scored last-night hypnogram with canonical stages
+/// (1 deep, 2 light, 3 awake, 4 REM).
+///
+/// The ring only senses motion, so sedentary wake (evening on the couch, late-
+/// night coding) looks identical to still sleep. We therefore:
+///  1. take the most recent contiguous session (a >3h gap starts a new night);
+///  2. set sleep onset to the END of the last elevated-motion burst that begins
+///     in the first ~45% of the session — i.e. after you stop moving and
+///     actually settle (your ~1:44am for the 2am-bed night), dropping the
+///     evening + pre-bed activity;
+///  3. stage by motion + time: still (raw<=1) early = Deep, still late = Light,
+///     moderate motion = Light, raw>=4 = REM; and insert Awake for logging gaps
+///     >= 10 min (the ring stops logging when you're up).
+/// HEURISTIC — tuned to real nights; a manual bed/wake override can refine it.
+List<SleepSegment> lastNightSegments(List<SleepSegment> allRaw) {
+  if (allRaw.isEmpty) return const [];
+  final segs = [...allRaw]..sort((a, b) => a.start.compareTo(b.start));
+  // 1. Most recent contiguous session.
+  final sess = <SleepSegment>[segs.last];
   for (var i = segs.length - 2; i >= 0; i--) {
-    if (night.first.start.difference(segs[i].end).inMinutes > 180) break;
-    night.insert(0, segs[i]);
+    if (sess.first.start.difference(segs[i].end).inMinutes > 180) break;
+    sess.insert(0, segs[i]);
   }
-  final firstReal = night.indexWhere((s) => !_StageMap.isLight(s.stage));
-  return firstReal > 0 ? night.sublist(firstReal) : night;
+  final sStart = sess.first.start, sEnd = sess.last.end;
+  final totalMin = sEnd.difference(sStart).inMinutes;
+  if (totalMin <= 0) return const [];
+  // 2. Onset = end of the last elevated-motion (raw>=2) run starting in the
+  //    first 45% of the session.
+  final cutoff = sStart.add(Duration(minutes: (totalMin * 0.45).round()));
+  var onset = sStart;
+  var i = 0;
+  while (i < sess.length) {
+    if (sess[i].stage >= 2) {
+      var j = i;
+      while (j < sess.length && sess[j].stage >= 2) {
+        j++;
+      }
+      if (sess[i].start.isBefore(cutoff)) onset = sess[j - 1].end;
+      i = j;
+    } else {
+      i++;
+    }
+  }
+  final night =
+      sess.where((s) => !s.end.isBefore(onset) && s.start.isBefore(sEnd)).toList();
+  if (night.isEmpty) return const [];
+  // 3. Stage by motion + time-of-night.
+  final wake = night.last.end;
+  // Deep sleep is front-loaded: count still time only in the first ~third of the
+  // night as Deep, the rest as Light (keeps Deep near a realistic 1.5–2h rather
+  // than labelling the whole still block Deep).
+  final deepEnd = onset
+      .add(Duration(minutes: (wake.difference(onset).inMinutes * 0.35).round()));
+  final out = <SleepSegment>[];
+  SleepSegment? prev;
+  for (final s in night) {
+    if (prev != null && s.start.difference(prev.end).inMinutes >= 10) {
+      out.add(SleepSegment(prev.end, s.start, 3)); // awake (logging gap)
+    }
+    final int canon = s.stage >= 4
+        ? 4 // REM
+        : s.stage <= 1
+            ? (s.start.isBefore(deepEnd) ? 1 : 2) // deep (front third) / light
+            : 2; // light (moderate motion)
+    out.add(SleepSegment(s.start, s.end, canon));
+    prev = s;
+  }
+  // 4. Merge consecutive same-stage blocks.
+  final merged = <SleepSegment>[];
+  for (final s in out) {
+    if (merged.isNotEmpty &&
+        merged.last.stage == s.stage &&
+        s.start.difference(merged.last.end).inMinutes.abs() <= 1) {
+      final p = merged.removeLast();
+      merged.add(SleepSegment(p.start, s.end, s.stage));
+    } else {
+      merged.add(s);
+    }
+  }
+  return merged;
 }
 
 /// One scored ring (0–100) with a label and a one-line read.
