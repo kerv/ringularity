@@ -1021,9 +1021,195 @@ class _StageLegend extends StatelessWidget {
   }
 }
 
-class SleepDetailPage extends StatelessWidget {
-  const SleepDetailPage(this.night, {super.key});
+// Interactive Zepp-style sleep graph: stage lanes + HR overlay, scrub to inspect.
+class _SleepGraph extends StatefulWidget {
+  const _SleepGraph({required this.night, required this.hr});
   final List<SleepSegment> night;
+  final List<SR116Reading> hr;
+  @override
+  State<_SleepGraph> createState() => _SleepGraphState();
+}
+
+class _SleepGraphState extends State<_SleepGraph> {
+  double? _fx; // selected position as a fraction 0..1
+
+  @override
+  Widget build(BuildContext context) {
+    final night = widget.night;
+    if (night.isEmpty) return const SizedBox.shrink();
+    final start = night.first.start;
+    final end = night.last.end;
+    final totalMs = end.difference(start).inMilliseconds;
+
+    DateTime? selT;
+    SleepSegment? selSeg;
+    int? selHr;
+    if (_fx != null && totalMs > 0) {
+      selT = start.add(Duration(milliseconds: (_fx! * totalMs).round()));
+      selSeg = night.firstWhere(
+          (s) => !selT!.isBefore(s.start) && selT!.isBefore(s.end),
+          orElse: () => night.last);
+      if (widget.hr.isNotEmpty) {
+        SR116Reading? best;
+        var bestD = 1 << 30;
+        for (final r in widget.hr) {
+          final d = r.at.difference(selT!).inSeconds.abs();
+          if (d < bestD) {
+            bestD = d;
+            best = r;
+          }
+        }
+        if (best != null && bestD < 1200) selHr = best.value;
+      }
+    }
+
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      SizedBox(
+        height: 22,
+        child: selSeg == null
+            ? Text('Tap or drag the graph to inspect any point',
+                style: Txt.small.copyWith(color: RC.faint))
+            : Row(children: [
+                Container(
+                    width: 9,
+                    height: 9,
+                    decoration: BoxDecoration(
+                        color: RC.stage(selSeg.stage), shape: BoxShape.circle)),
+                const SizedBox(width: 6),
+                Text(RC.stageName(selSeg.stage),
+                    style: Txt.small.copyWith(
+                        color: RC.text, fontWeight: FontWeight.w600)),
+                const SizedBox(width: 12),
+                Text(_clock(selT), style: Txt.small),
+                if (selHr != null) ...[
+                  const SizedBox(width: 12),
+                  const Icon(Icons.favorite, size: 12, color: RC.heart),
+                  const SizedBox(width: 3),
+                  Text('$selHr bpm',
+                      style: Txt.small.copyWith(color: RC.heart)),
+                ],
+              ]),
+      ),
+      const SizedBox(height: 10),
+      LayoutBuilder(builder: (context, c) {
+        final w = c.maxWidth;
+        void upd(double dx) => setState(() => _fx = (dx / w).clamp(0.0, 1.0));
+        return GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTapDown: (d) => upd(d.localPosition.dx),
+          onPanStart: (d) => upd(d.localPosition.dx),
+          onPanUpdate: (d) => upd(d.localPosition.dx),
+          child: SizedBox(
+            height: 196,
+            width: w,
+            child: CustomPaint(
+                painter: _SleepGraphPainter(night, widget.hr, start, end, _fx)),
+          ),
+        );
+      }),
+      const SizedBox(height: 6),
+      Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+        Text(_clock(start), style: Txt.small),
+        Text(_clock(end), style: Txt.small),
+      ]),
+    ]);
+  }
+}
+
+class _SleepGraphPainter extends CustomPainter {
+  _SleepGraphPainter(this.night, this.hr, this.start, this.end, this.fx);
+  final List<SleepSegment> night;
+  final List<SR116Reading> hr;
+  final DateTime start, end;
+  final double? fx;
+
+  // Lane order top->bottom: Awake, REM, Light, Deep.
+  static const _laneOf = {3: 0, 4: 1, 2: 2, 1: 3};
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final totalMs = end.difference(start).inMilliseconds;
+    if (totalMs <= 0) return;
+    double x(DateTime t) =>
+        (t.difference(start).inMilliseconds / totalMs) * size.width;
+
+    const hrH = 58.0; // top strip for the HR line
+    final laneTop = hrH + 8;
+    final laneH = (size.height - laneTop) / 4;
+
+    // lane guide lines + labels
+    final guide = Paint()
+      ..color = RC.line.withValues(alpha: 0.5)
+      ..strokeWidth = 1;
+    const labels = ['Awake', 'REM', 'Light', 'Deep'];
+    final tp = TextPainter(textDirection: TextDirection.ltr);
+    for (var i = 0; i < 4; i++) {
+      final y = laneTop + i * laneH;
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), guide);
+      tp.text = TextSpan(
+          text: labels[i],
+          style: const TextStyle(color: RC.faint, fontSize: 10));
+      tp.layout();
+      tp.paint(canvas, Offset(size.width - tp.width, y + 2));
+    }
+
+    // stage blocks
+    for (final s in night) {
+      final lane = _laneOf[s.stage] ?? 2;
+      final r = RRect.fromRectAndRadius(
+          Rect.fromLTRB(x(s.start), laneTop + lane * laneH + laneH * 0.22,
+              x(s.end), laneTop + lane * laneH + laneH * 0.78),
+          const Radius.circular(3));
+      canvas.drawRRect(r, Paint()..color = RC.stage(s.stage));
+    }
+
+    // HR overlay in the top strip
+    if (hr.length > 1) {
+      var lo = 999, hi = 0;
+      for (final r in hr) {
+        if (r.value < lo) lo = r.value;
+        if (r.value > hi) hi = r.value;
+      }
+      if (hi <= lo) hi = lo + 1;
+      double hy(int v) => 6 + (1 - (v - lo) / (hi - lo)) * (hrH - 12);
+      final path = Path();
+      var first = true;
+      for (final r in hr) {
+        final px = x(r.at), py = hy(r.value);
+        if (first) {
+          path.moveTo(px, py);
+          first = false;
+        } else {
+          path.lineTo(px, py);
+        }
+      }
+      canvas.drawPath(
+          path,
+          Paint()
+            ..color = RC.heart
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.6
+            ..strokeJoin = StrokeJoin.round);
+    }
+
+    // scrubber
+    if (fx != null) {
+      final sx = fx!.clamp(0.0, 1.0) * size.width;
+      canvas.drawLine(Offset(sx, 0), Offset(sx, size.height),
+          Paint()
+            ..color = RC.text.withValues(alpha: 0.55)
+            ..strokeWidth = 1);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_SleepGraphPainter old) => old.fx != fx || old.night != night;
+}
+
+class SleepDetailPage extends StatelessWidget {
+  const SleepDetailPage(this.night, this.hr, {super.key});
+  final List<SleepSegment> night;
+  final List<SR116Reading> hr;
 
   Widget _stageRow(int stage, Duration d, Duration total) {
     final pct =
@@ -1083,7 +1269,7 @@ class SleepDetailPage extends StatelessWidget {
                                 ]),
                           ]),
                       const SizedBox(height: 18),
-                      Hypnogram(night, height: 150),
+                      _SleepGraph(night: night, hr: hr),
                       const SizedBox(height: 10),
                       _StageLegend(night),
                     ]),
@@ -1127,9 +1313,10 @@ class SleepDetailPage extends StatelessWidget {
               Padding(
                 padding: const EdgeInsets.only(top: 14, left: 4, right: 4),
                 child: Text(
-                    'Stages are the ring\'s best estimate; this hardware favours '
-                    'light sleep and detects deep sparingly. Pre-sleep wind-down '
-                    'is trimmed so the night starts at sleep onset.',
+                    'Stages are estimated from motion only. Unlike a watch, this '
+                    'ring can\'t use heart/breathing rate, so REM reads low and '
+                    'Light is overstated; Deep, onset and wake are tuned to match '
+                    'a reference night. Pre-sleep time is trimmed to sleep onset.',
                     style: Txt.small.copyWith(color: RC.faint)),
               ),
             ],
@@ -1148,7 +1335,16 @@ class _ActivityTab extends StatelessWidget {
     final store = context.watch<SR116Store>();
     final busy = svc.status == SR116Status.measuring;
     final a = store.activity;
-    final night = lastNightSegments(store.sleep);
+    final night = lastNightSegments(store.sleep, store.heartRate);
+    final nightHr = night.isEmpty
+        ? const <SR116Reading>[]
+        : [
+            for (final r in store.heartRate)
+              if (!r.at.isBefore(night.first.start) &&
+                  !r.at.isAfter(night.last.end))
+                r
+          ]
+        ..sort((a, b) => a.at.compareTo(b.at));
     const goal = 8000;
     return GlowBackground(
       tint: RC.activity,
@@ -1217,7 +1413,7 @@ class _ActivityTab extends StatelessWidget {
               onTap: night.isEmpty
                   ? null
                   : () => Navigator.of(context).push(MaterialPageRoute(
-                      builder: (_) => SleepDetailPage(night))),
+                      builder: (_) => SleepDetailPage(night, nightHr))),
               child: night.isEmpty
                   ? SizedBox(
                       height: 90,

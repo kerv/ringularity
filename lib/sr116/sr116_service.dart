@@ -736,18 +736,12 @@ class SR116Service extends ChangeNotifier {
       recs.add([ts, b[o + 6]]); // raw motion level
     }
     recs.sort((x, y) => x[0].compareTo(y[0]));
+    // Keep each 5-min record as its own segment (raw motion) so the staging
+    // step can correlate it with per-5-min HR; lastNightSegments() merges after.
     final segs = <SleepSegment>[];
     for (final r in recs) {
       final start = DateTime.fromMillisecondsSinceEpoch(r[0] * 1000);
-      final end = start.add(const Duration(minutes: 5));
-      if (segs.isNotEmpty &&
-          segs.last.stage == r[1] &&
-          start.difference(segs.last.end).inMinutes.abs() <= 1) {
-        final prev = segs.removeLast();
-        segs.add(SleepSegment(prev.start, end, r[1]));
-      } else {
-        segs.add(SleepSegment(start, end, r[1]));
-      }
+      segs.add(SleepSegment(start, start.add(const Duration(minutes: 5)), r[1]));
     }
     if (segs.isNotEmpty) store.setSleep(segs);
   }

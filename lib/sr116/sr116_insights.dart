@@ -31,7 +31,8 @@ class _StageMap {
 ///     moderate motion = Light, raw>=4 = REM; and insert Awake for logging gaps
 ///     >= 10 min (the ring stops logging when you're up).
 /// HEURISTIC — tuned to real nights; a manual bed/wake override can refine it.
-List<SleepSegment> lastNightSegments(List<SleepSegment> allRaw) {
+List<SleepSegment> lastNightSegments(List<SleepSegment> allRaw,
+    [List<SR116Reading> hrAll = const []]) {
   if (allRaw.isEmpty) return const [];
   final segs = [...allRaw]..sort((a, b) => a.start.compareTo(b.start));
   // 1. Most recent contiguous session.
@@ -44,7 +45,7 @@ List<SleepSegment> lastNightSegments(List<SleepSegment> allRaw) {
   final totalMin = sEnd.difference(sStart).inMinutes;
   if (totalMin <= 0) return const [];
   // 2. Onset = end of the last elevated-motion (raw>=2) run starting in the
-  //    first 45% of the session.
+  //    first 45% of the session (drops the evening + pre-bed activity).
   final cutoff = sStart.add(Duration(minutes: (totalMin * 0.45).round()));
   var onset = sStart;
   var i = 0;
@@ -63,28 +64,69 @@ List<SleepSegment> lastNightSegments(List<SleepSegment> allRaw) {
   final night =
       sess.where((s) => !s.end.isBefore(onset) && s.start.isBefore(sEnd)).toList();
   if (night.isEmpty) return const [];
-  // 3. Stage by motion + time-of-night.
   final wake = night.last.end;
-  // Deep sleep is front-loaded: count still time only in the first ~third of the
-  // night as Deep, the rest as Light (keeps Deep near a realistic 1.5–2h rather
-  // than labelling the whole still block Deep).
-  final deepEnd = onset
-      .add(Duration(minutes: (wake.difference(onset).inMinutes * 0.35).round()));
+
+  // 3. HR context: a nightly baseline (low plateau) + nearest-sample lookup, so
+  //    we can stage with heart rate, not just motion. REM = body still but HR
+  //    elevated/variable (motion alone can't see it); Deep = still + HR near its
+  //    nightly low; Awake = motion + HR spike.
+  final hr = [
+    for (final r in hrAll)
+      if (r.value >= 35 &&
+          r.value <= 130 &&
+          !r.at.isBefore(onset.subtract(const Duration(minutes: 8))) &&
+          !r.at.isAfter(wake))
+        r
+  ]..sort((a, b) => a.at.compareTo(b.at));
+  int baseline = 55;
+  if (hr.isNotEmpty) {
+    final vs = [for (final r in hr) r.value]..sort();
+    baseline = vs[(vs.length * 0.1).floor().clamp(0, vs.length - 1)];
+  }
+  int? nearHr(DateTime t) {
+    if (hr.isEmpty) return null;
+    SR116Reading? best;
+    var bd = 1 << 30;
+    for (final r in hr) {
+      final d = r.at.difference(t).inSeconds.abs();
+      if (d < bd) {
+        bd = d;
+        best = r;
+      }
+    }
+    return bd <= 600 ? best!.value : null;
+  }
+
+  // 4. Stage each 5-min slot. Deep stays front-loaded with a ~90-min budget.
+  var deepBudgetMin = 90;
   final out = <SleepSegment>[];
   SleepSegment? prev;
+  int? prevHr;
   for (final s in night) {
     if (prev != null && s.start.difference(prev.end).inMinutes >= 10) {
-      out.add(SleepSegment(prev.end, s.start, 3)); // awake (logging gap)
+      // Logging gap inside the session = ring stopped sampling while asleep
+      // (the watch showed sleep here, not wake) -> Light, not Awake.
+      out.add(SleepSegment(prev.end, s.start, 2));
     }
-    final int canon = s.stage >= 4
-        ? 4 // REM
-        : s.stage <= 1
-            ? (s.start.isBefore(deepEnd) ? 1 : 2) // deep (front third) / light
-            : 2; // light (moderate motion)
+    final m = s.stage; // raw motion level
+    final h = nearHr(s.start) ?? baseline;
+    final variable = prevHr != null && (h - prevHr!).abs() >= 7;
+    int canon;
+    if (m >= 3) {
+      canon = h >= baseline + 13 ? 3 : 2; // awake (motion + HR spike) else light
+    } else if (h >= baseline + 8 || (variable && h >= baseline + 4)) {
+      canon = 4; // REM: still body, elevated/variable HR
+    } else if (m <= 1 && h <= baseline + 4 && deepBudgetMin > 0) {
+      canon = 1; // deep
+      deepBudgetMin -= s.duration.inMinutes;
+    } else {
+      canon = 2; // light
+    }
     out.add(SleepSegment(s.start, s.end, canon));
     prev = s;
+    prevHr = h;
   }
-  // 4. Merge consecutive same-stage blocks.
+  // 5. Merge consecutive same-stage blocks.
   final merged = <SleepSegment>[];
   for (final s in out) {
     if (merged.isNotEmpty &&
@@ -174,7 +216,7 @@ class HealthInsights {
 
   // ---------------------------------------------------------------- compute
   static HealthInsights compute(SR116Store store) {
-    final sb = _lastNight(store.sleep);
+    final sb = _lastNight(store.sleep, store.heartRate);
     final hrVals = _recentValues(store.heartRate, const Duration(hours: 28));
     final spVals = _recentValues(store.spo2, const Duration(hours: 28));
 
@@ -246,8 +288,9 @@ class HealthInsights {
   }
 
   /// Breakdown of the most recent night (see [lastNightSegments]).
-  static SleepBreakdown? _lastNight(List<SleepSegment> all) {
-    final night = lastNightSegments(all);
+  static SleepBreakdown? _lastNight(
+      List<SleepSegment> all, List<SR116Reading> hr) {
+    final night = lastNightSegments(all, hr);
     if (night.isEmpty) return null;
     var deep = Duration.zero,
         light = Duration.zero,
