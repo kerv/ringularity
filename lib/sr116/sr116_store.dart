@@ -97,6 +97,16 @@ class SR116Store extends ChangeNotifier {
   List<SleepSegment> sleep = [];
   bool autoTranscribe = true;
   bool autoHr = false;
+  // Wearer profile the ring uses to compute calories/distance (setUserInfo 0x02).
+  int? profileGender; // 0 = female, 1 = male
+  int? profileAge; // years
+  int? profileHeightCm;
+  int? profileWeightKg;
+  bool get hasProfile =>
+      profileGender != null &&
+      profileAge != null &&
+      profileHeightCm != null &&
+      profileWeightKg != null;
   bool loaded = false;
   Timer? _saveTimer;
 
@@ -136,6 +146,10 @@ class SR116Store extends ChangeNotifier {
             .toList();
         autoTranscribe = j['autoTranscribe'] ?? true;
         autoHr = j['autoHr'] ?? false;
+        profileGender = j['pGender'];
+        profileAge = j['pAge'];
+        profileHeightCm = j['pHeight'];
+        profileWeightKg = j['pWeight'];
       }
     } catch (e) {
       debugPrint('SR116Store load failed: $e');
@@ -152,7 +166,23 @@ class SR116Store extends ChangeNotifier {
         'sleep': sleep.map((s) => s.toJson()).toList(),
         'autoTranscribe': autoTranscribe,
         'autoHr': autoHr,
+        'pGender': profileGender,
+        'pAge': profileAge,
+        'pHeight': profileHeightCm,
+        'pWeight': profileWeightKg,
       };
+
+  void setProfile(
+      {required int gender,
+      required int age,
+      required int heightCm,
+      required int weightKg}) {
+    profileGender = gender;
+    profileAge = age;
+    profileHeightCm = heightCm;
+    profileWeightKg = weightKg;
+    save();
+  }
 
   void setAutoTranscribe(bool v) {
     autoTranscribe = v;

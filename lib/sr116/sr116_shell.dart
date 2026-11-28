@@ -42,9 +42,9 @@ class _SR116ShellState extends State<SR116Shell> {
           child: Scaffold(
             backgroundColor: RC.bg,
             body: IndexedStack(index: index, children: const [
-              _RecordTab(),
               _HealthTab(),
               _ActivityTab(),
+              _RecordTab(),
               _SettingsTab(),
             ]),
             bottomNavigationBar: DecoratedBox(
@@ -52,13 +52,15 @@ class _SR116ShellState extends State<SR116Shell> {
                   border: Border(top: BorderSide(color: RC.line, width: 0.5))),
               child: NavigationBar(
                 selectedIndex: index,
-                onDestinationSelected: (i) => setState(() => index = i),
+                onDestinationSelected: (i) {
+                  setState(() => index = i);
+                  // Refresh today's steps when opening Health/Activity.
+                  if (i == 0 || i == 1) {
+                    context.read<SR116Service>().refreshActivity(quiet: true);
+                  }
+                },
                 labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
                 destinations: const [
-                  NavigationDestination(
-                      icon: Icon(Icons.mic_none_rounded),
-                      selectedIcon: Icon(Icons.mic_rounded),
-                      label: 'Record'),
                   NavigationDestination(
                       icon: Icon(Icons.favorite_border_rounded),
                       selectedIcon: Icon(Icons.favorite_rounded),
@@ -66,6 +68,10 @@ class _SR116ShellState extends State<SR116Shell> {
                   NavigationDestination(
                       icon: Icon(Icons.directions_walk_rounded),
                       label: 'Activity'),
+                  NavigationDestination(
+                      icon: Icon(Icons.mic_none_rounded),
+                      selectedIcon: Icon(Icons.mic_rounded),
+                      label: 'Record'),
                   NavigationDestination(
                       icon: Icon(Icons.tune_rounded), label: 'Settings'),
                 ],
@@ -177,7 +183,12 @@ class _RecordTab extends StatelessWidget {
       tint: _accent,
       child: SafeArea(
         bottom: false,
-        child: ListView(
+        child: RefreshIndicator(
+          onRefresh: () => context.read<SR116Service>().syncAll(),
+          color: RC.hrv,
+          backgroundColor: RC.card,
+          child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.fromLTRB(20, 0, 20, 32),
           children: [
             const _Header(eyebrow: 'SR116 Recorder', title: 'Recordings'),
@@ -225,6 +236,7 @@ class _RecordTab extends StatelessWidget {
             else
               ...store.recordings.map((r) => _RecordingCard(rec: r)),
           ],
+        ),
         ),
       ),
     );
@@ -377,7 +389,12 @@ class _HealthTab extends StatelessWidget {
       tint: RC.heart,
       child: SafeArea(
         bottom: false,
-        child: ListView(
+        child: RefreshIndicator(
+          onRefresh: () => context.read<SR116Service>().syncAll(),
+          color: RC.hrv,
+          backgroundColor: RC.card,
+          child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.fromLTRB(20, 0, 20, 32),
           children: [
             const _Header(eyebrow: 'Vitals', title: 'Health'),
@@ -446,6 +463,7 @@ class _HealthTab extends StatelessWidget {
                         style: Txt.small)),
               ),
           ],
+        ),
         ),
       ),
     );
@@ -680,6 +698,117 @@ class _ReadingRow extends StatelessWidget {
 }
 
 // ---------------------------------------------------------------- Activity tab
+// Body profile card — age/height/weight/gender the ring uses for calorie &
+// distance math (setUserInfo 0x02). Tap to edit in a bottom sheet.
+class _ProfileCard extends StatelessWidget {
+  const _ProfileCard();
+  @override
+  Widget build(BuildContext context) {
+    final store = context.watch<SR116Store>();
+    final has = store.hasProfile;
+    final line = has
+        ? '${store.profileGender == 1 ? 'Male' : 'Female'} · '
+            '${store.profileAge} yrs · ${store.profileHeightCm} cm · '
+            '${store.profileWeightKg} kg'
+        : 'Set age, height & weight for accurate calories';
+    return RCard(
+      onTap: () => _editProfile(context),
+      child: Row(children: [
+        const Icon(Icons.person_outline_rounded, color: RC.hrv),
+        const SizedBox(width: 14),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Text('Body profile', style: Txt.body),
+            const SizedBox(height: 2),
+            Text(line, style: Txt.small),
+          ]),
+        ),
+        Icon(has ? Icons.edit_outlined : Icons.chevron_right_rounded,
+            size: 20, color: RC.faint),
+      ]),
+    );
+  }
+}
+
+Widget _numField(TextEditingController c, String label, String suffix) =>
+    TextField(
+      controller: c,
+      keyboardType: TextInputType.number,
+      style: Txt.body,
+      decoration: InputDecoration(
+        labelText: label,
+        suffixText: suffix,
+        labelStyle: Txt.small,
+        filled: true,
+        fillColor: RC.cardHi,
+        border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(14),
+            borderSide: BorderSide.none),
+      ),
+    );
+
+Future<void> _editProfile(BuildContext context) async {
+  final store = context.read<SR116Store>();
+  final svc = context.read<SR116Service>();
+  var gender = store.profileGender ?? 1;
+  final ageC = TextEditingController(text: store.profileAge?.toString() ?? '');
+  final hC = TextEditingController(text: store.profileHeightCm?.toString() ?? '');
+  final wC = TextEditingController(text: store.profileWeightKg?.toString() ?? '');
+  await showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setSt) => Padding(
+        padding: EdgeInsets.fromLTRB(
+            20, 20, 20, MediaQuery.of(ctx).viewInsets.bottom + 24),
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Text('Body profile', style: Txt.h2),
+          const SizedBox(height: 4),
+          Text('Used by the ring to compute calories & distance.',
+              style: Txt.small),
+          const SizedBox(height: 20),
+          SegmentedButton<int>(
+            segments: const [
+              ButtonSegment(value: 0, label: Text('Female')),
+              ButtonSegment(value: 1, label: Text('Male')),
+            ],
+            selected: {gender},
+            onSelectionChanged: (s) => setSt(() => gender = s.first),
+          ),
+          const SizedBox(height: 16),
+          _numField(ageC, 'Age', 'yrs'),
+          const SizedBox(height: 12),
+          _numField(hC, 'Height', 'cm'),
+          const SizedBox(height: 12),
+          _numField(wC, 'Weight', 'kg'),
+          const SizedBox(height: 22),
+          FilledButton(
+            style: FilledButton.styleFrom(
+                minimumSize: const Size.fromHeight(50),
+                backgroundColor: RC.hrv,
+                foregroundColor: RC.bg),
+            onPressed: () {
+              final age = int.tryParse(ageC.text.trim());
+              final h = int.tryParse(hC.text.trim());
+              final w = int.tryParse(wC.text.trim());
+              if (age == null || h == null || w == null) {
+                ScaffoldMessenger.of(ctx).showSnackBar(const SnackBar(
+                    content: Text('Enter age, height and weight.')));
+                return;
+              }
+              store.setProfile(
+                  gender: gender, age: age, heightCm: h, weightKg: w);
+              svc.sendUserProfile();
+              Navigator.pop(ctx);
+            },
+            child: const Text('Save & sync to ring'),
+          ),
+        ]),
+      ),
+    ),
+  );
+}
+
 // Oura/R13-style daily insight card: readiness/sleep/heart scores + a sleep
 // breakdown bar + narrative observations and actionable tips.
 class _InsightsCard extends StatelessWidget {
@@ -813,7 +942,12 @@ class _ActivityTab extends StatelessWidget {
       tint: RC.activity,
       child: SafeArea(
         bottom: false,
-        child: ListView(
+        child: RefreshIndicator(
+          onRefresh: () => context.read<SR116Service>().syncAll(),
+          color: RC.hrv,
+          backgroundColor: RC.card,
+          child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.fromLTRB(20, 0, 20, 32),
           children: [
             const _Header(eyebrow: 'Today', title: 'Activity'),
@@ -904,6 +1038,7 @@ class _ActivityTab extends StatelessWidget {
                   style: Txt.small.copyWith(color: RC.faint)),
             ),
           ],
+        ),
         ),
       ),
     );
@@ -998,6 +1133,8 @@ class _SettingsTab extends StatelessWidget {
                 icon: const Icon(Icons.bluetooth_rounded),
                 label: const Text('Connect'),
               ),
+            const SectionTitle('Body profile'),
+            const _ProfileCard(),
             const SectionTitle('Preferences'),
             RCard(
               padding: const EdgeInsets.symmetric(horizontal: 16),

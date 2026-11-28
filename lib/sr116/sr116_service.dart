@@ -269,6 +269,7 @@ class SR116Service extends ChangeNotifier {
         await _write34(sr116DeviceInfo());
         await _write34(sr116QueryDeviceFeature()); // -> caps on cmd 0x37
         await _write34(sr116QueryAudioState()); // -> recording state on cmd 0x2F
+        await sendUserProfile(); // so calorie/distance math uses real body data
         await _write34(sr116BlinkLed(1)); // visible "connected" confirmation
       } catch (_) {}
       _startAutoSync();
@@ -282,6 +283,7 @@ class SR116Service extends ChangeNotifier {
   bool _autoConnect = false;
   Timer? _reconnectTimer;
   Timer? _autoSyncTimer;
+  Timer? _activityPollTimer;
 
   // Pull new offline recordings automatically: once shortly after connecting,
   // then periodically — so a 4-tap voice note appears without a manual sync.
@@ -289,12 +291,18 @@ class SR116Service extends ChangeNotifier {
     _autoSyncTimer?.cancel();
     Future.delayed(const Duration(seconds: 2), () async {
       if (_write == null) return;
+      await refreshActivity(quiet: true); // load today's steps on connect
       await syncRecordings();
       await syncSleep();
       await syncHealthHistory();
     });
     _autoSyncTimer = Timer.periodic(const Duration(seconds: 120), (_) {
       if (status == SR116Status.connected) syncRecordings();
+    });
+    // Poll steps more often so the count visibly tracks movement.
+    _activityPollTimer?.cancel();
+    _activityPollTimer = Timer.periodic(const Duration(seconds: 45), (_) {
+      if (status == SR116Status.connected) refreshActivity(quiet: true);
     });
   }
 
@@ -313,6 +321,7 @@ class SR116Service extends ChangeNotifier {
     _notifySub?.cancel();
     _connSub?.cancel();
     _autoSyncTimer?.cancel();
+    _activityPollTimer?.cancel();
     _device = null;
     _write = null;
     _notify = null;
@@ -656,18 +665,47 @@ class SR116Service extends ChangeNotifier {
     }
   }
 
-  Future<void> refreshActivity() async {
+  /// Full pull-to-refresh: activity + health history + sleep + recordings.
+  Future<void> syncAll() async {
     if (!isConnected) {
       if (!await connect()) return;
     }
-    _set(SR116Status.measuring, 'Reading activity…');
+    await refreshActivity(quiet: true);
+    await syncHealthHistory();
+    await syncSleep();
+    await syncRecordings();
+  }
+
+  /// Push the wearer profile to the ring (setUserInfo 0x02) so it computes
+  /// calories/distance from real body data. No-op until a profile is set.
+  Future<void> sendUserProfile() async {
+    if (_write == null || !store.hasProfile) return;
+    await _write34(sr116SetUserInfo(
+      gender: store.profileGender!,
+      age: store.profileAge!,
+      height: store.profileHeightCm!,
+      weight: store.profileWeightKg!,
+    ));
+    debugPrint('SR116 setUserInfo: g=${store.profileGender} a=${store.profileAge}'
+        ' h=${store.profileHeightCm} w=${store.profileWeightKg}');
+    // Re-read activity so the new profile's numbers show immediately.
+    await refreshActivity(quiet: true);
+  }
+
+  /// Fetch current-day steps/distance/calories (0x1D). [quiet] skips the status
+  /// banner so it can run on a poll / tab-open without UI flicker.
+  Future<void> refreshActivity({bool quiet = false}) async {
+    if (!isConnected) {
+      if (!await connect()) return;
+    }
+    if (!quiet) _set(SR116Status.measuring, 'Reading activity…');
     _activityCompleter = Completer<bool>();
     await _write34(sr116BuildPacket(SR116Cmd.stepInfo));
     try {
       await _activityCompleter!.future.timeout(const Duration(seconds: 8));
-      _set(SR116Status.connected, 'Activity updated.');
+      if (!quiet) _set(SR116Status.connected, 'Activity updated.');
     } catch (_) {
-      _set(SR116Status.connected, 'No activity data.');
+      if (!quiet) _set(SR116Status.connected, 'No activity data.');
     }
   }
 
