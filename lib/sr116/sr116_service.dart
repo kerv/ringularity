@@ -355,6 +355,7 @@ class SR116Service extends ChangeNotifier {
       await syncRecordings();
       await syncSleep();
       await syncHealthHistory();
+      store.markSynced();
     });
     _autoSyncTimer = Timer.periodic(const Duration(seconds: 120), (_) {
       if (status == SR116Status.connected) syncRecordings();
@@ -881,6 +882,7 @@ class SR116Service extends ChangeNotifier {
     await syncHealthHistory();
     await syncSleep();
     await syncRecordings();
+    store.markSynced();
   }
 
   /// Push the wearer profile to the ring (setUserInfo 0x02) so it computes

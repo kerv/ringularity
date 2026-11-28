@@ -90,14 +90,27 @@ class _Header extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final svc = context.watch<SR116Service>();
+    final store = context.watch<SR116Store>();
     final busy = svc.status != SR116Status.idle &&
         svc.status != SR116Status.connected;
     final connected = svc.isConnected;
-    final dot = connected ? RC.readiness : (busy ? _accent : RC.faint);
+    final synced = store.lastSyncAt;
+    // The ring disconnects when idle by design, so a dropped link after a sync
+    // isn't an error — surface the last sync instead of a scary "Not connected".
+    final dot = connected
+        ? RC.readiness
+        : busy
+            ? _accent
+            : (synced != null ? RC.readiness.withValues(alpha: 0.55) : RC.faint);
     final label = connected
-        ? (svc.batteryPercent != null ? 'Connected · ${svc.batteryPercent}%'
+        ? (svc.batteryPercent != null
+            ? 'Connected · ${svc.batteryPercent}%'
             : 'Connected')
-        : (busy ? 'Working…' : 'Not connected');
+        : busy
+            ? 'Working…'
+            : (synced != null
+                ? 'Synced ${ago(synced)}'
+                : (store.isPaired ? 'Ring idle' : 'Not paired'));
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [

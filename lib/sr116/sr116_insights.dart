@@ -78,11 +78,17 @@ List<SleepSegment> lastNightSegments(List<SleepSegment> allRaw,
           !r.at.isAfter(wake))
         r
   ]..sort((a, b) => a.at.compareTo(b.at));
-  int baseline = 55;
+  int baseline = 55, median = 57;
   if (hr.isNotEmpty) {
     final vs = [for (final r in hr) r.value]..sort();
     baseline = vs[(vs.length * 0.1).floor().clamp(0, vs.length - 1)];
+    median = vs[vs.length ~/ 2];
   }
+  // REM concentrates in the back half of the night; mark still time there with
+  // relatively elevated HR as REM (matches a reference watch far better than
+  // HR spikes alone, which caught almost no REM).
+  final remFrom = onset
+      .add(Duration(minutes: (wake.difference(onset).inMinutes * 0.40).round()));
   int? nearHr(DateTime t) {
     if (hr.isEmpty) return null;
     SR116Reading? best;
@@ -115,7 +121,9 @@ List<SleepSegment> lastNightSegments(List<SleepSegment> allRaw,
     if (m >= 3) {
       canon = h >= baseline + 13 ? 3 : 2; // awake (motion + HR spike) else light
     } else if (h >= baseline + 8 || (variable && h >= baseline + 4)) {
-      canon = 4; // REM: still body, elevated/variable HR
+      canon = 4; // REM: still body, HR spike / variability
+    } else if (m <= 1 && !s.start.isBefore(remFrom) && h >= median) {
+      canon = 4; // REM: back-half still sleep with relatively elevated HR
     } else if (m <= 1 && h <= baseline + 4 && deepBudgetMin > 0) {
       canon = 1; // deep
       deepBudgetMin -= s.duration.inMinutes;

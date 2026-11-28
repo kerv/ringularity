@@ -138,6 +138,11 @@ class SR116Store extends ChangeNotifier {
   // bind it with (setAppInfo 0x1A). The id is random — it identifies nothing.
   String? pairedRingId; // BLE remoteId (MAC on Android)
   String? pairedRingName;
+  DateTime? lastSyncAt;
+  void markSynced() {
+    lastSyncAt = DateTime.now();
+    save();
+  }
   String? _appIdHex;
   bool get isPaired => pairedRingId != null;
 
@@ -209,6 +214,9 @@ class SR116Store extends ChangeNotifier {
         pairedRingId = j['pairId'];
         pairedRingName = j['pairName'];
         _appIdHex = j['appId'];
+        lastSyncAt = j['lastSync'] != null
+            ? DateTime.fromMillisecondsSinceEpoch(j['lastSync'])
+            : null;
       }
     } catch (e) {
       debugPrint('SR116Store load failed: $e');
@@ -235,6 +243,7 @@ class SR116Store extends ChangeNotifier {
         'pairId': pairedRingId,
         'pairName': pairedRingName,
         'appId': _appIdHex,
+        'lastSync': lastSyncAt?.millisecondsSinceEpoch,
       };
 
   void setProfile(
