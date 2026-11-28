@@ -123,6 +123,14 @@ class SR116Service extends ChangeNotifier {
   /// start, false = released / stop). Used to trigger phone-mic translation.
   void Function(bool down)? onPressHold;
 
+  /// Push-to-talk: hold the ring button to record, release to stop — driven by
+  /// the ring's own 0x28 button events, so it works whenever the service is
+  /// connected (including a background service with no UI open). Needs the ring
+  /// to honour controlAudioMode(1)=start / (0)=stop live streaming; verifying.
+  bool pushToTalkEnabled = true;
+  bool _pttActive = false;
+  bool get isPushToTalkRecording => _pttActive;
+
   bool get isConnected =>
       status == SR116Status.connected ||
       status == SR116Status.syncing ||

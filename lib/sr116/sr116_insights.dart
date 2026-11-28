@@ -1,0 +1,425 @@
+// Oura/R13-style health insights derived from the SR116's own logged data
+// (sleep stages 0x22, HR + SpO2 0x24, daily activity 0x1D). Pure functions —
+// no BLE, no I/O — so they're easy to reason about and test.
+//
+// IMPORTANT: scores are heuristic wellness estimates, not medical readings.
+// Sleep-stage byte semantics on this ring are still provisional (see
+// SR116Service._parseSleep); the mapping lives in one place (`_StageMap`) so it
+// can be corrected as we confirm more real nights.
+import 'sr116_store.dart';
+
+/// Stage-byte → coarse sleep stage. Provisional mapping, centralised.
+class _StageMap {
+  static const awake = 3;
+  static bool isAwake(int s) => s == awake;
+  static bool isDeep(int s) => s == 0 || s == 1; // deep / "asleep (deep)"
+  static bool isRem(int s) => s == 4;
+}
+
+/// One scored ring (0–100) with a label and a one-line read.
+class ScoreCard {
+  const ScoreCard(this.label, this.score, this.summary);
+  final String label;
+  final int? score; // null = not enough data
+  final String summary;
+
+  /// Oura-style band for colour/word choice.
+  String get band {
+    final s = score;
+    if (s == null) return 'No data';
+    if (s >= 85) return 'Optimal';
+    if (s >= 70) return 'Good';
+    if (s >= 55) return 'Fair';
+    return 'Pay attention';
+  }
+}
+
+class SleepBreakdown {
+  const SleepBreakdown({
+    required this.asleep,
+    required this.deep,
+    required this.light,
+    required this.rem,
+    required this.awake,
+    required this.efficiency,
+    required this.awakenings,
+    required this.start,
+    required this.end,
+  });
+  final Duration asleep, deep, light, rem, awake;
+  final int efficiency; // %
+  final int awakenings;
+  final DateTime? start, end;
+  Duration get inBed => asleep + awake;
+}
+
+class HealthInsights {
+  const HealthInsights({
+    required this.readiness,
+    required this.sleep,
+    required this.heart,
+    required this.sleepBreakdown,
+    required this.restingHr,
+    required this.avgHr,
+    required this.minHr,
+    required this.maxHr,
+    required this.avgSpo2,
+    required this.minSpo2,
+    required this.stress,
+    required this.steps,
+    required this.headline,
+    required this.insights,
+    required this.tips,
+    required this.generatedAt,
+  });
+
+  final ScoreCard readiness; // overall recovery
+  final ScoreCard sleep; // last night
+  final ScoreCard heart; // cardio quality
+  final SleepBreakdown? sleepBreakdown;
+  final int? restingHr, avgHr, minHr, maxHr;
+  final int? avgSpo2, minSpo2;
+  final int? stress; // 0–100 (higher = more strain) — estimated
+  final int? steps;
+  final String headline; // the "how you're doing" sentence
+  final List<String> insights; // supporting observations
+  final List<String> tips; // actionable, Oura-style
+  final DateTime generatedAt;
+
+  bool get hasAnyData =>
+      sleepBreakdown != null || restingHr != null || avgSpo2 != null;
+
+  // ---------------------------------------------------------------- compute
+  static HealthInsights compute(SR116Store store) {
+    final sb = _lastNight(store.sleep);
+    final hrVals = _recentValues(store.heartRate, const Duration(hours: 28));
+    final spVals = _recentValues(store.spo2, const Duration(hours: 28));
+
+    final restingHr = _resting(hrVals);
+    final avgHr = _avg(hrVals);
+    final minHr = hrVals.isEmpty ? null : hrVals.reduce((a, b) => a < b ? a : b);
+    final maxHr = hrVals.isEmpty ? null : hrVals.reduce((a, b) => a > b ? a : b);
+    final avgSpo2 = _avg(spVals);
+    final minSpo2 = spVals.isEmpty ? null : spVals.reduce((a, b) => a < b ? a : b);
+    final steps = store.activity?.steps;
+
+    final sleepScore = _sleepScore(sb);
+    final heartScore = _heartScore(restingHr, avgSpo2, minSpo2);
+    final stress = _stress(restingHr, avgHr, maxHr);
+    final readiness = _readiness(sleepScore, heartScore, stress);
+
+    final narrative = _narrative(
+      sb: sb,
+      sleepScore: sleepScore,
+      heartScore: heartScore,
+      readiness: readiness,
+      restingHr: restingHr,
+      avgSpo2: avgSpo2,
+      minSpo2: minSpo2,
+      stress: stress,
+      steps: steps,
+    );
+
+    return HealthInsights(
+      readiness: ScoreCard('Readiness', readiness, _readinessLine(readiness)),
+      sleep: ScoreCard('Sleep', sleepScore, _sleepLine(sb, sleepScore)),
+      heart: ScoreCard('Heart', heartScore, _heartLine(restingHr, avgSpo2)),
+      sleepBreakdown: sb,
+      restingHr: restingHr,
+      avgHr: avgHr,
+      minHr: minHr,
+      maxHr: maxHr,
+      avgSpo2: avgSpo2,
+      minSpo2: minSpo2,
+      stress: stress,
+      steps: steps,
+      headline: narrative.$1,
+      insights: narrative.$2,
+      tips: narrative.$3,
+      generatedAt: DateTime.now(),
+    );
+  }
+
+  // ---------------------------------------------------------------- helpers
+  static List<int> _recentValues(List<SR116Reading> rs, Duration window) {
+    if (rs.isEmpty) return const [];
+    final latest =
+        rs.map((r) => r.at).reduce((a, b) => a.isAfter(b) ? a : b);
+    final cutoff = latest.subtract(window);
+    return [
+      for (final r in rs)
+        if (r.at.isAfter(cutoff)) r.value
+    ];
+  }
+
+  static int? _avg(List<int> v) =>
+      v.isEmpty ? null : (v.reduce((a, b) => a + b) / v.length).round();
+
+  /// Resting HR ≈ the low plateau (10th percentile) of recent samples.
+  static int? _resting(List<int> v) {
+    if (v.isEmpty) return null;
+    final s = [...v]..sort();
+    return s[(s.length * 0.1).floor().clamp(0, s.length - 1)];
+  }
+
+  /// Pull the most recent night's segments (split nights on >3h gaps).
+  static SleepBreakdown? _lastNight(List<SleepSegment> all) {
+    if (all.isEmpty) return null;
+    final segs = [...all]..sort((a, b) => a.start.compareTo(b.start));
+    // Walk from the end, grouping until a gap > 3h.
+    final night = <SleepSegment>[segs.last];
+    for (var i = segs.length - 2; i >= 0; i--) {
+      final gap = night.first.start.difference(segs[i].end);
+      if (gap.inMinutes > 180) break;
+      night.insert(0, segs[i]);
+    }
+    var deep = Duration.zero,
+        light = Duration.zero,
+        rem = Duration.zero,
+        awake = Duration.zero;
+    var awakenings = 0;
+    for (var i = 0; i < night.length; i++) {
+      final s = night[i];
+      if (_StageMap.isDeep(s.stage)) {
+        deep += s.duration;
+      } else if (_StageMap.isRem(s.stage)) {
+        rem += s.duration;
+      } else if (_StageMap.isAwake(s.stage)) {
+        awake += s.duration;
+        if (i > 0 && i < night.length - 1) awakenings++;
+      } else {
+        light += s.duration;
+      }
+    }
+    final asleep = deep + light + rem;
+    final inBed = asleep + awake;
+    final eff = inBed.inMinutes == 0
+        ? 0
+        : ((asleep.inMinutes / inBed.inMinutes) * 100).round();
+    return SleepBreakdown(
+      asleep: asleep,
+      deep: deep,
+      light: light,
+      rem: rem,
+      awake: awake,
+      efficiency: eff,
+      awakenings: awakenings,
+      start: night.first.start,
+      end: night.last.end,
+    );
+  }
+
+  // --- scoring (0–100), transparent & clamped ---
+  static int _clamp(num v) => v.round().clamp(0, 100);
+
+  static int? _sleepScore(SleepBreakdown? sb) {
+    if (sb == null || sb.inBed.inMinutes < 30) return null;
+    final h = sb.asleep.inMinutes / 60.0;
+    // Duration: full marks 7–9h, tapering outside.
+    final dur = h >= 7 && h <= 9
+        ? 100.0
+        : h < 7
+            ? (h / 7) * 100
+            : (100 - (h - 9) * 8);
+    // Deep sleep: target ~13–23% of asleep.
+    final deepPct = sb.asleep.inMinutes == 0
+        ? 0.0
+        : sb.deep.inMinutes / sb.asleep.inMinutes * 100;
+    final deepScore = deepPct >= 13 && deepPct <= 25
+        ? 100.0
+        : deepPct < 13
+            ? (deepPct / 13) * 100
+            : (100 - (deepPct - 25) * 3);
+    final eff = sb.efficiency.toDouble();
+    final wake = (100 - sb.awakenings * 7).clamp(0, 100).toDouble();
+    // Weighted blend.
+    return _clamp(dur * 0.45 + eff * 0.25 + deepScore * 0.20 + wake * 0.10);
+  }
+
+  static int? _heartScore(int? restingHr, int? avgSpo2, int? minSpo2) {
+    if (restingHr == null && avgSpo2 == null) return null;
+    double score = 70;
+    if (restingHr != null) {
+      // Lower resting HR is generally better; 48–60 excellent.
+      if (restingHr <= 60) {
+        score = 100 - (restingHr - 48).clamp(0, 12) * 1.0;
+      } else {
+        score = 88 - (restingHr - 60) * 1.4;
+      }
+    }
+    if (avgSpo2 != null) {
+      final spScore = avgSpo2 >= 96
+          ? 100.0
+          : avgSpo2 >= 90
+              ? 60 + (avgSpo2 - 90) * 6.5
+              : (avgSpo2 - 80).clamp(0, 10) * 6.0;
+      score = restingHr != null ? (score * 0.6 + spScore * 0.4) : spScore;
+    }
+    if (minSpo2 != null && minSpo2 < 90) score -= (90 - minSpo2) * 1.5;
+    return _clamp(score);
+  }
+
+  /// Rough daytime strain estimate (higher = more strain). Not a clinical
+  /// stress/HRV measure — labelled "estimated" in the UI.
+  static int? _stress(int? restingHr, int? avgHr, int? maxHr) {
+    if (restingHr == null || avgHr == null) return null;
+    final lift = (avgHr - restingHr).clamp(0, 60); // sustained elevation
+    final peak = ((maxHr ?? avgHr) - restingHr).clamp(0, 90);
+    return _clamp(lift * 1.6 + peak * 0.35);
+  }
+
+  static int? _readiness(int? sleep, int? heart, int? stress) {
+    final parts = <double>[];
+    final weights = <double>[];
+    if (sleep != null) {
+      parts.add(sleep.toDouble());
+      weights.add(0.5);
+    }
+    if (heart != null) {
+      parts.add(heart.toDouble());
+      weights.add(0.35);
+    }
+    if (stress != null) {
+      parts.add((100 - stress).toDouble());
+      weights.add(0.15);
+    }
+    if (parts.isEmpty) return null;
+    final wsum = weights.reduce((a, b) => a + b);
+    var acc = 0.0;
+    for (var i = 0; i < parts.length; i++) {
+      acc += parts[i] * (weights[i] / wsum);
+    }
+    return _clamp(acc);
+  }
+
+  // --- narrative (Oura-style headline + observations + tips) ---
+  static String _hm(Duration d) {
+    final h = d.inHours, m = d.inMinutes % 60;
+    return h > 0 ? '${h}h ${m}m' : '${m}m';
+  }
+
+  static String _readinessLine(int? r) => r == null
+      ? 'Wear the ring overnight to get a readiness score.'
+      : r >= 85
+          ? 'You\'re primed — a great day to push.'
+          : r >= 70
+              ? 'Solid recovery. You\'re good to go.'
+              : r >= 55
+                  ? 'Partial recovery — keep it moderate.'
+                  : 'Low recovery — prioritise rest today.';
+
+  static String _sleepLine(SleepBreakdown? sb, int? score) {
+    if (sb == null || score == null) return 'No sleep recorded yet.';
+    return 'You slept ${_hm(sb.asleep)} (${sb.efficiency}% efficiency).';
+  }
+
+  static String _heartLine(int? resting, int? spo2) {
+    if (resting == null && spo2 == null) return 'No heart data yet.';
+    final parts = <String>[];
+    if (resting != null) parts.add('resting HR $resting bpm');
+    if (spo2 != null) parts.add('SpO₂ $spo2%');
+    return parts.join(' · ');
+  }
+
+  static (String, List<String>, List<String>) _narrative({
+    required SleepBreakdown? sb,
+    required int? sleepScore,
+    required int? heartScore,
+    required int? readiness,
+    required int? restingHr,
+    required int? avgSpo2,
+    required int? minSpo2,
+    required int? stress,
+    required int? steps,
+  }) {
+    final insights = <String>[];
+    final tips = <String>[];
+
+    if (sb != null && sleepScore != null) {
+      final deepPct = sb.asleep.inMinutes == 0
+          ? 0
+          : (sb.deep.inMinutes / sb.asleep.inMinutes * 100).round();
+      insights.add(
+          'Slept ${_hm(sb.asleep)} with ${_hm(sb.deep)} deep ($deepPct%) '
+          'and ${_hm(sb.light)} light; ${sb.awakenings} awakening(s).');
+      if (sb.asleep.inMinutes < 390) {
+        tips.add('You got under 6.5h of sleep — aim to be in bed 30–45 min '
+            'earlier tonight.');
+      }
+      if (deepPct < 13) {
+        tips.add('Deep sleep was low. Avoid screens and late caffeine, and '
+            'keep the room cool to boost it.');
+      }
+      if (sb.efficiency < 85 && sb.efficiency > 0) {
+        tips.add('Sleep efficiency was ${sb.efficiency}% — a consistent '
+            'bedtime usually lifts this.');
+      }
+    } else {
+      insights.add('No sleep recorded for last night yet — wear the ring to '
+          'bed and sync in the morning.');
+    }
+
+    if (restingHr != null) {
+      final q = restingHr <= 58
+          ? 'excellent'
+          : restingHr <= 68
+              ? 'healthy'
+              : restingHr <= 78
+                  ? 'slightly elevated'
+                  : 'elevated';
+      insights.add('Resting heart rate ${restingHr} bpm — $q.');
+      if (restingHr > 72) {
+        tips.add('Resting HR is a touch high — hydration, lighter evening '
+            'meals and an earlier night can bring it down.');
+      }
+    }
+    if (avgSpo2 != null) {
+      insights.add('Average blood oxygen ${avgSpo2}%'
+          '${minSpo2 != null ? ' (low ${minSpo2}%)' : ''}.');
+      if (minSpo2 != null && minSpo2 < 90) {
+        tips.add('SpO₂ dipped below 90% — worth noting; if it\'s a pattern, '
+            'mention it to a doctor.');
+      }
+    }
+    if (stress != null) {
+      final label = stress < 30
+          ? 'low'
+          : stress < 55
+              ? 'moderate'
+              : 'elevated';
+      insights.add('Estimated strain today: $label.');
+      if (stress >= 55) {
+        tips.add('Strain looks elevated — a few minutes of slow breathing or '
+            'a short walk can help you reset.');
+      }
+    }
+    if (steps != null && steps > 0) {
+      insights.add('$steps steps today.');
+      if (steps < 4000) {
+        tips.add('Under 4k steps — a 10-minute walk would nudge your recovery '
+            'in the right direction.');
+      }
+    }
+    if (tips.isEmpty) {
+      tips.add('Nice work — your numbers look balanced. Keep the routine '
+          'steady.');
+    }
+
+    // Headline
+    String headline;
+    if (readiness == null) {
+      headline = 'Wear the ring overnight and sync in the morning for your '
+          'first readiness read.';
+    } else if (readiness >= 80) {
+      headline = 'You\'re well recovered and ready to take on the day.';
+    } else if (readiness >= 65) {
+      headline = 'A balanced day — you\'ve recovered reasonably well.';
+    } else if (readiness >= 50) {
+      headline = 'You\'re running a little below your best. Ease into it.';
+    } else {
+      headline = 'Your body is asking for recovery today — keep things light.';
+    }
+
+    return (headline, insights, tips);
+  }
+}

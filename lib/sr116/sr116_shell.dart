@@ -10,6 +10,7 @@ import 'package:provider/provider.dart';
 import 'sr116_theme.dart';
 import 'sr116_service.dart';
 import 'sr116_store.dart';
+import 'sr116_insights.dart';
 import 'sr116_transcriber.dart';
 
 const Color _accent = RC.hrv; // purple — the recorder's signature colour
@@ -381,6 +382,8 @@ class _HealthTab extends StatelessWidget {
           children: [
             const _Header(eyebrow: 'Vitals', title: 'Health'),
             const SizedBox(height: 24),
+            _InsightsCard(HealthInsights.compute(store)),
+            const SizedBox(height: 16),
             Row(children: [
               Expanded(
                 child: _MetricCard(
@@ -677,6 +680,126 @@ class _ReadingRow extends StatelessWidget {
 }
 
 // ---------------------------------------------------------------- Activity tab
+// Oura/R13-style daily insight card: readiness/sleep/heart scores + a sleep
+// breakdown bar + narrative observations and actionable tips.
+class _InsightsCard extends StatelessWidget {
+  const _InsightsCard(this.ins);
+  final HealthInsights ins;
+
+  Widget _ring(ScoreCard c, Color color) => Expanded(
+        child: Column(children: [
+          ScoreRing(value: c.score, color: color, size: 78, stroke: 6),
+          const SizedBox(height: 8),
+          Text(c.label, style: Txt.small),
+          Text(c.band,
+              style: Txt.small.copyWith(
+                  color: c.score == null ? RC.faint : color,
+                  fontWeight: FontWeight.w600)),
+        ]),
+      );
+
+  Widget _bullet(IconData icon, double size, Color color, String text) =>
+      Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Padding(
+            padding: EdgeInsets.only(top: size < 10 ? 6 : 2, right: 10),
+            child: Icon(icon, size: size, color: color),
+          ),
+          Expanded(child: Text(text, style: Txt.body)),
+        ]),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    return RCard(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Container(
+            width: 8,
+            height: 8,
+            decoration: const BoxDecoration(
+                color: RC.readiness, shape: BoxShape.circle),
+          ),
+          const SizedBox(width: 8),
+          Text('TODAY', style: Txt.eyebrow),
+        ]),
+        const SizedBox(height: 12),
+        Text(ins.headline, style: Txt.h2),
+        const SizedBox(height: 20),
+        Row(children: [
+          _ring(ins.readiness, RC.readiness),
+          _ring(ins.sleep, RC.sleep),
+          _ring(ins.heart, RC.heart),
+        ]),
+        if (ins.sleepBreakdown != null) ...[
+          const SizedBox(height: 20),
+          _SleepBar(ins.sleepBreakdown!),
+        ],
+        if (ins.insights.isNotEmpty) ...[
+          const Divider(color: RC.line, height: 32),
+          ...ins.insights.map((t) => _bullet(Icons.circle, 7, RC.muted, t)),
+        ],
+        if (ins.tips.isNotEmpty) ...[
+          const SizedBox(height: 6),
+          Text('TIPS', style: Txt.eyebrow),
+          const SizedBox(height: 12),
+          ...ins.tips.map((t) =>
+              _bullet(Icons.lightbulb_outline_rounded, 16, RC.stress, t)),
+        ],
+      ]),
+    );
+  }
+}
+
+class _SleepBar extends StatelessWidget {
+  const _SleepBar(this.sb);
+  final SleepBreakdown sb;
+
+  static String _hm(Duration d) {
+    final h = d.inHours, m = d.inMinutes % 60;
+    return h > 0 ? '${h}h ${m}m' : '${m}m';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final total = sb.inBed.inMinutes <= 0 ? 1 : sb.inBed.inMinutes;
+    Widget seg(Duration d, Color c) => d.inMinutes <= 0
+        ? const SizedBox.shrink()
+        : Expanded(flex: (d.inMinutes / total * 1000).round(), child: ColoredBox(color: c));
+    Widget legend(String n, Duration d, Color c) =>
+        Row(mainAxisSize: MainAxisSize.min, children: [
+          Container(
+              width: 8,
+              height: 8,
+              decoration: BoxDecoration(color: c, shape: BoxShape.circle)),
+          const SizedBox(width: 5),
+          Text('$n ${_hm(d)}', style: Txt.small),
+        ]);
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      ClipRRect(
+        borderRadius: BorderRadius.circular(6),
+        child: SizedBox(
+          height: 12,
+          child: Row(children: [
+            seg(sb.deep, RC.deep),
+            seg(sb.light, RC.light),
+            seg(sb.rem, RC.rem),
+            seg(sb.awake, RC.awake),
+          ]),
+        ),
+      ),
+      const SizedBox(height: 10),
+      Wrap(spacing: 14, runSpacing: 6, children: [
+        legend('Deep', sb.deep, RC.deep),
+        legend('Light', sb.light, RC.light),
+        if (sb.rem.inMinutes > 0) legend('REM', sb.rem, RC.rem),
+        legend('Awake', sb.awake, RC.awake),
+      ]),
+    ]);
+  }
+}
+
 class _ActivityTab extends StatelessWidget {
   const _ActivityTab();
   @override
