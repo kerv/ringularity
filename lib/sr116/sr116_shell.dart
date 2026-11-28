@@ -832,9 +832,29 @@ class _SettingsTab extends StatelessWidget {
                   const Divider(color: RC.line, height: 24),
                   _row('SUOTA', 'v${svc.suotaVersion}'),
                 ],
+                if (svc.isRecording != null) ...[
+                  const Divider(color: RC.line, height: 24),
+                  _row('Recording', svc.isRecording! ? '● Live' : 'Idle'),
+                ],
+                if (svc.capRecordingStorage != null) ...[
+                  const Divider(color: RC.line, height: 24),
+                  _row('Offline storage',
+                      svc.capRecordingStorage! ? 'Yes' : 'No'),
+                ],
               ]),
             ),
             const SizedBox(height: 14),
+            if (svc.isConnected)
+              FilledButton.tonalIcon(
+                style: FilledButton.styleFrom(
+                    backgroundColor: _accent.withValues(alpha: 0.12),
+                    foregroundColor: _accent,
+                    minimumSize: const Size.fromHeight(48)),
+                onPressed: () => svc.blinkLed(4),
+                icon: const Icon(Icons.lightbulb_outline_rounded),
+                label: const Text('Flash LED (find ring)'),
+              ),
+            if (svc.isConnected) const SizedBox(height: 14),
             if (svc.isConnected)
               FilledButton.tonalIcon(
                 style: FilledButton.styleFrom(

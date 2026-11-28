@@ -37,6 +37,32 @@ class SR116Cmd {
   static const int clearOfflineAudio = 0x36; // 54  delete pulled file (data:[remaining u16])
   static const int stopTransfer = 0x40; // 64  abort / clear residual transfer
   static const int queryFileCount = 0x3D; // 61  how many offline files are stored
+  // --- Full command set mined from LoraFit 1.1.18 (nf7.java). Not all wired
+  //     into the UI yet; opcodes confirmed from the vendor builder. ---
+  static const int setUserInfo = 0x02; // [gender,age,height,weight,unit,u64 id]
+  static const int getMtu = 0x03; // [0,0]
+  static const int ledBlink = 0x04; // [times]  "vibrateLED": on SR116 = flash LED
+  static const int closeHeartRate = 0x08; // stop HR measure
+  static const int pauseResumeSport = 0x0A; // [action,0]
+  static const int setSportTarget = 0x0C; // [steps u32]  daily step goal
+  static const int auxFunction = 0x0D; // [liftWrist,vib,0,0,dndMode,dndSH,dndSM,
+  //                                       dndEH,dndEM,phoneRem,shortVid,hand,bright]
+  static const int setTimeFormat = 0x0E; // [0=24h,1=12h]
+  static const int bpBsHrv = 0x0F; // [mode,subMode]  blood-pressure/sugar/HRV
+  static const int setBpCalibration = 0x13; // [systolic u16, diastolic u16]
+  static const int setAppInfo = 0x1A; // [0, appId...]
+  static const int setAppRunningInfo = 0x1C; // [status u32]
+  static const int controlMultiSport = 0x26; // [mode]
+  static const int deviceOperation = 0x27; // [op]  (factory reset / find etc.)
+  static const int sendPaste = 0x29; // [1]  push text to the ring's HID channel
+  static const int queryAudioState = 0x2F; // [0,0] -> push 0x50=recording/0x40=idle
+  static const int pauseResumeAudio = 0x31; // [action,0]  pause/resume recording
+  static const int queryDeviceFeature = 0x37; // [0,0] -> recorder capability flags
+  static const int appHeartbeat = 0x3E; // keep-alive the ring expects while storing
+  static const int stopOfflineRecord = 0x3F; // stop an in-progress recording
+  static const int setAlarmList = 0x41; // [5 x (enable,hour,min,repeatMask)]
+  static const int requestUnbind = 0x43; // unbind / forget this phone
+  static const int queryAlarmList = 0x45; // -> current alarms
   // Health / activity (all FE FC):
   static const int heartRate = 0x07; // start HR measure -> result cmd 0x0B
   static const int spo2 = 0x17; // start SpO2 (data:[1]) -> result cmd 0x18
@@ -92,6 +118,49 @@ Uint8List sr116RequestOfflineAudio() =>
 Uint8List sr116ControlAudioMode(int action) =>
     sr116BuildPacket(SR116Cmd.controlAudioMode, data: [action, 0]);
 Uint8List sr116DeviceInfo() => sr116BuildPacket(SR116Cmd.deviceInfo);
+
+/// Flash the ring's LED [times] times. (Vendor calls this "vibrateLED"; the
+/// SR116 has no motor, so on this hardware it drives the green LED only.)
+Uint8List sr116BlinkLed([int times = 1]) =>
+    sr116BuildPacket(SR116Cmd.ledBlink, data: [times & 0xff]);
+
+/// Ask the ring which recorder capabilities it has. Response (cmd 0x37) carries
+/// flags: remote-recording, recording-storage, alarm, classic-BT.
+Uint8List sr116QueryDeviceFeature() =>
+    sr116BuildPacket(SR116Cmd.queryDeviceFeature, data: [0, 0]);
+
+/// Ask the ring whether it is currently recording. Reply pushes on cmd 0x2F
+/// (0x50 = recording, 0x40 = idle).
+Uint8List sr116QueryAudioState() =>
+    sr116BuildPacket(SR116Cmd.queryAudioState, data: [0, 0]);
+
+/// Pause (action 0) or resume (action 1) the active recording.
+Uint8List sr116PauseResumeAudio(int action) =>
+    sr116BuildPacket(SR116Cmd.pauseResumeAudio, data: [action, 0]);
+
+/// Stop an in-progress on-ring recording.
+Uint8List sr116StopOfflineRecord() =>
+    sr116BuildPacket(SR116Cmd.stopOfflineRecord);
+
+/// Keep-alive the ring expects while recording-storage is enabled.
+Uint8List sr116AppHeartbeat() => sr116BuildPacket(SR116Cmd.appHeartbeat);
+
+/// Set the wearer profile the ring uses to compute calories/distance.
+/// gender: 0=female 1=male; unit: 0=metric; height cm; weight kg; age years.
+Uint8List sr116SetUserInfo({
+  required int gender,
+  required int age,
+  required int height,
+  required int weight,
+  int unit = 0,
+  int userId = 0,
+}) {
+  final d = <int>[gender, age, height, weight, unit];
+  for (var i = 0; i < 8; i++) {
+    d.add((userId >> (i * 8)) & 0xff);
+  }
+  return sr116BuildPacket(SR116Cmd.setUserInfo, data: d);
+}
 
 /// A fully-parsed FE FC packet.
 class SR116Packet {

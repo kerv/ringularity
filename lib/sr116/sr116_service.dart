@@ -92,6 +92,22 @@ class SR116Service extends ChangeNotifier {
   // SmartBond chip generation. See SR116_FIRMWARE.md.
   int? suotaVersion;
 
+  // Recorder capabilities reported by cmd 0x37 (queryDeviceFeature).
+  bool? capRemoteRecording; // app can start/stop recording remotely
+  bool? capRecordingStorage; // ring stores offline recordings
+  bool? capAlarm; // ring supports alarms
+  bool? capClassicBt; // ring has classic BT (audio) in addition to BLE
+  // Live recording state pushed on cmd 0x2F (true = recording now).
+  bool? isRecording;
+
+  /// Flash the ring's green LED [times] times (the SR116 has no motor, so this
+  /// is the only user-facing feedback channel — connect, sync-done, find-ring).
+  Future<void> blinkLed([int times = 1]) async {
+    try {
+      await _write34(sr116BlinkLed(times));
+    } catch (_) {}
+  }
+
   // transfer/measure coordination
   DateTime _lastAudioAt = DateTime.fromMillisecondsSinceEpoch(0);
   // history capture (sleep 0x22 / health-record 0x24) — multi-packet buffers.
@@ -243,6 +259,9 @@ class SR116Service extends ChangeNotifier {
       await _setClock();
       try {
         await _write34(sr116DeviceInfo());
+        await _write34(sr116QueryDeviceFeature()); // -> caps on cmd 0x37
+        await _write34(sr116QueryAudioState()); // -> recording state on cmd 0x2F
+        await _write34(sr116BlinkLed(1)); // visible "connected" confirmation
       } catch (_) {}
       _startAutoSync();
       return true;
@@ -321,6 +340,37 @@ class SR116Service extends ChangeNotifier {
           break;
         case 0x28: // press-and-hold gesture: [01]=down/start, [02]=up/release
           if (p.data.isNotEmpty) onPressHold?.call(p.data[0] == 1);
+          break;
+        case SR116Cmd.queryDeviceFeature: // 0x37 — recorder capability flags
+          // LoraFit maps 4 booleans: remote-recording, recording-storage,
+          // alarm, classic-BT. Exact bit positions are unconfirmed (the vendor
+          // parser wasn't decompilable), so log raw and decode the low bits of
+          // the first few bytes; refine once we see a real payload.
+          // Live sample: raw=[00 01] on a ring that DOES store recordings, so the
+          // payload is per-byte booleans, not a bitmask. Order inferred from
+          // LoraFit's key order (remote-rec, storage, alarm, classic-BT);
+          // provisional — the vendor parser wasn't decompilable.
+          debugPrint('SR116 deviceFeature raw=[${p.data.map((b) => b
+              .toRadixString(16)
+              .padLeft(2, '0')).join(' ')}]');
+          bool? at(int i) => i < p.data.length ? p.data[i] != 0 : null;
+          capRemoteRecording = at(0);
+          capRecordingStorage = at(1);
+          capAlarm = at(2);
+          capClassicBt = at(3);
+          debugPrint('SR116 caps: remoteRec=$capRemoteRecording '
+              'storage=$capRecordingStorage alarm=$capAlarm '
+              'classicBt=$capClassicBt');
+          notifyListeners();
+          break;
+        case SR116Cmd.queryAudioState: // 0x2F — 0x50 recording / 0x40 idle
+          if (p.data.isNotEmpty) {
+            isRecording = p.data[0] == 0x50;
+            debugPrint('SR116 audioState: '
+                '${isRecording! ? "RECORDING" : "idle"} (0x${p.data[0]
+                .toRadixString(16)})');
+            notifyListeners();
+          }
           break;
         case SR116Cmd.deviceInfo: // 0x25 — [u16 fw][6B mac][u16 mfr][u16 model]
           // Layout from LoraFit p97.parseCommandData (all little-endian):
@@ -464,6 +514,7 @@ class SR116Service extends ChangeNotifier {
 
     _set(SR116Status.connected,
         saved > 0 ? 'Saved $saved recording(s).' : 'No new recordings.');
+    if (saved > 0) await blinkLed(2); // visible "sync done" confirmation
     return last;
   }
 
