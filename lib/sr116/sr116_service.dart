@@ -637,6 +637,10 @@ class SR116Service extends ChangeNotifier {
   void _onNotify(List<int> value) {
     final packets = _parser.add(value);
     for (final p in packets) {
+      if (_probeActive && p.cmd != SR116Cmd.getOfflineAudio) {
+        _probePkts.add(p);
+        _probeLastAt = DateTime.now();
+      }
       // During a push-to-talk hold, tally every packet type and dump the first
       // of each so we can see how live audio is delivered.
       if (_pttActive || (ringMicPtt && p.cmd == 0x28)) {
@@ -747,6 +751,12 @@ class SR116Service extends ChangeNotifier {
                 '-> projectCode=$projectCode');
             notifyListeners();
           }
+          break;
+        case 0x2A: // empty-day replies for 0x21/0x22/0x23/0x24: [u32 day][00 00]
+        case 0x2B:
+        case 0x2C:
+        case 0x2D:
+          _histEmptyAt = DateTime.now();
           break;
         case SR116Cmd.sleepData: // 0x22 — sleep history (multi-packet)
           _sleepBuf.addAll(p.data);
@@ -1019,8 +1029,8 @@ class SR116Service extends ChangeNotifier {
     // Use the ring's embedded record-time (6-byte ts, seconds or ms), not now.
     final recordedAt = (tsRaw != null && tsRaw > 0)
         ? (tsRaw > 100000000000
-            ? DateTime.fromMillisecondsSinceEpoch(tsRaw)
-            : DateTime.fromMillisecondsSinceEpoch(tsRaw * 1000))
+            ? sr116RingTime(tsRaw ~/ 1000)
+            : sr116RingTime(tsRaw))
         : DateTime.now();
     final rec = SR116Recording(
       id: id,
@@ -1281,6 +1291,93 @@ class SR116Service extends ChangeNotifier {
     }
   }
 
+  // ------------------------------------- history command probe (V132 RE)
+  bool _probeActive = false;
+  final List<SR116Packet> _probePkts = [];
+  DateTime _probeLastAt = DateTime.fromMillisecondsSinceEpoch(0);
+  bool historyProbing = false;
+  String? historyProbeResult;
+
+  /// Read-only probe of the per-day history commands found in V132:
+  /// 0x21 steps/day, 0x22 sleep, 0x23 unknown, 0x24 health (day 0..6, >6 =
+  /// error) and 0x50 combined "hist50". Logs + saves every reply.
+  Future<void> probeHistoryCommands() async {
+    if (!isConnected || _write == null || historyProbing) {
+      historyProbeResult = 'Connect the ring first.';
+      notifyListeners();
+      return;
+    }
+    historyProbing = true;
+    historyProbeResult = null;
+    notifyListeners();
+    final probes = <(int, int)>[
+      (0x22, 0), (0x22, 1), (0x22, 6), (0x22, 7),
+      (0x24, 0), (0x24, 1),
+      (0x21, 0), (0x21, 1),
+      (0x23, 0), (0x23, 1),
+      (0x50, 0),
+    ];
+    final lines = <String>[];
+    final dir = await getApplicationDocumentsDirectory();
+    String hx(List<int> d, [int n = 24]) => d
+        .take(n)
+        .map((b) => b.toRadixString(16).padLeft(2, '0'))
+        .join(' ');
+    for (final (cmd, day) in probes) {
+      _probePkts.clear();
+      _probeLastAt = DateTime.fromMillisecondsSinceEpoch(0);
+      _probeActive = true;
+      final start = DateTime.now();
+      await _write34(sr116BuildPacket(cmd, data: [day]));
+      while (DateTime.now().difference(start) < const Duration(seconds: 25)) {
+        await Future.delayed(const Duration(milliseconds: 250));
+        final got = _probeLastAt.millisecondsSinceEpoch > 0;
+        if (got &&
+            DateTime.now().difference(_probeLastAt) >
+                const Duration(milliseconds: 2000)) {
+          break;
+        }
+        if (!got &&
+            DateTime.now().difference(start) > const Duration(seconds: 5)) {
+          break;
+        }
+      }
+      _probeActive = false;
+      final byCmd = <int, List<SR116Packet>>{};
+      for (final p in _probePkts) {
+        byCmd.putIfAbsent(p.cmd, () => []).add(p);
+      }
+      final name = '0x${cmd.toRadixString(16)}[$day]';
+      if (byCmd.isEmpty) {
+        lines.add('$name: no reply');
+      } else {
+        final parts = <String>[];
+        byCmd.forEach((c, ps) {
+          final bytes = ps.fold<int>(0, (a, p) => a + p.data.length);
+          parts.add('cmd 0x${c.toRadixString(16)} x${ps.length} ${bytes}B '
+              'tot=${ps.last.total} first=[${hx(ps.first.data, 12)}]');
+        });
+        lines.add('$name: ${parts.join('; ')}');
+      }
+      // Save everything raw for offline decoding.
+      final raw = StringBuffer();
+      for (final p in _probePkts) {
+        raw.writeln('${p.cmd.toRadixString(16)} ${p.total} ${p.current} '
+            '${hx(p.data, 100000).replaceAll(' ', '')}');
+      }
+      try {
+        await File('${dir.path}/sr116_probe_${cmd.toRadixString(16)}_$day.txt')
+            .writeAsString(raw.toString());
+      } catch (_) {}
+      debugPrint('SR116 PROBE ${lines.last}');
+      historyProbeResult = lines.join('\n');
+      notifyListeners();
+      await Future.delayed(const Duration(milliseconds: 600));
+    }
+    historyProbing = false;
+    notifyListeners();
+  }
+
   // ------------------------------------------------------------ health
   Future<int?> measureHeartRate() async {
     if (!isConnected) {
@@ -1370,10 +1467,14 @@ class SR116Service extends ChangeNotifier {
   Future<void> syncSleep() async {
     if (_write == null) return;
     _sleepBuf.clear();
-    _lastHistAt = DateTime.fromMillisecondsSinceEpoch(0);
-    await _write34(sr116BuildPacket(SR116Cmd.sleepData, data: [0]));
-    await _awaitHistIdle();
-    debugPrint('SR116 SLEEP(0x22) collected ${_sleepBuf.length}B');
+    // Ring keeps per-day history (day 0 = today .. 6, per V132); ask for every
+    // day, oldest first. Empty days answer 0x2B at once, so this stays fast.
+    for (var day = 6; day >= 0; day--) {
+      _lastHistAt = DateTime.fromMillisecondsSinceEpoch(0);
+      await _write34(sr116BuildPacket(SR116Cmd.sleepData, data: [day]));
+      await _awaitHistIdle();
+    }
+    debugPrint('SR116 SLEEP(0x22) collected ${_sleepBuf.length}B (days 0-6)');
     await _saveRaw('sr116_sleep.raw', _sleepBuf);
     _parseSleep();
   }
@@ -1388,6 +1489,7 @@ class SR116Service extends ChangeNotifier {
     final recs = <List<int>>[];
     for (var o = 0; o + 8 <= b.length; o += 8) {
       final ts = b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24);
+      if (ts < store.ringHistCutoff) continue; // UTC-stamped (pre-switch)
       recs.add([ts, b[o + 6]]); // raw motion level
     }
     recs.sort((x, y) => x[0].compareTo(y[0]));
@@ -1395,7 +1497,7 @@ class SR116Service extends ChangeNotifier {
     // step can correlate it with per-5-min HR; lastNightSegments() merges after.
     final segs = <SleepSegment>[];
     for (final r in recs) {
-      final start = DateTime.fromMillisecondsSinceEpoch(r[0] * 1000);
+      final start = sr116RingTime(r[0]);
       segs.add(SleepSegment(start, start.add(const Duration(minutes: 5)), r[1]));
     }
     if (segs.isNotEmpty) store.setSleep(segs);
@@ -1408,7 +1510,8 @@ class SR116Service extends ChangeNotifier {
     final sp = <SR116Reading>[];
     for (var o = 0; o + 14 <= b.length; o += 14) {
       final ts = b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24);
-      final at = DateTime.fromMillisecondsSinceEpoch(ts * 1000);
+      if (ts < store.ringHistCutoff) continue; // UTC-stamped (pre-switch)
+      final at = sr116RingTime(ts);
       final h = b[o + 6], s = b[o + 7];
       if (h >= 30 && h <= 230) hr.add(SR116Reading(at, h));
       if (s >= 70 && s <= 100) sp.add(SR116Reading(at, s));
@@ -1416,11 +1519,19 @@ class SR116Service extends ChangeNotifier {
     if (hr.isNotEmpty || sp.isNotEmpty) store.mergeReadings(hr, sp);
   }
 
-  // Set the ring's clock (its date was ~7 months off) so new data is stamped
-  // correctly. 6-byte LE unix seconds + a trailing 0.
+  // Set the ring's clock: 6-byte LE seconds + a trailing 0. Sent as LOCAL
+  // wall-clock seconds (epoch + tz offset) like LoraFit, so the ring's day
+  // (floor(clock/86400), per V132 + live probe) rolls over at local midnight
+  // instead of UTC midnight. Ring timestamps are decoded with sr116RingTime.
   Future<void> _setClock() async {
     if (_write == null) return;
-    final secs = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final secs = sr116RingNowSecs();
+    if (store.ringHistCutoff == 0) {
+      final utc = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      store.setRingHistCutoff(secs > utc ? secs : utc);
+      debugPrint('SR116 ring clock -> LOCAL; ignoring ring history before '
+          '${store.ringHistCutoff}');
+    }
     final b = [for (var i = 0; i < 6; i++) (secs >> (i * 8)) & 0xff, 0];
     await _write34(sr116BuildPacket(SR116Cmd.setTime, data: b));
   }
@@ -1428,18 +1539,24 @@ class SR116Service extends ChangeNotifier {
   Future<void> syncHealthHistory() async {
     if (_write == null) return;
     _healthBuf.clear();
-    _lastHistAt = DateTime.fromMillisecondsSinceEpoch(0);
-    await _write34(sr116BuildPacket(SR116Cmd.healthRecord, data: [0]));
-    await _awaitHistIdle();
-    debugPrint('SR116 HEALTH(0x24) collected ${_healthBuf.length}B');
+    for (var day = 6; day >= 0; day--) {
+      _lastHistAt = DateTime.fromMillisecondsSinceEpoch(0);
+      await _write34(sr116BuildPacket(SR116Cmd.healthRecord, data: [day]));
+      await _awaitHistIdle();
+    }
+    debugPrint('SR116 HEALTH(0x24) collected ${_healthBuf.length}B (days 0-6)');
     await _saveRaw('sr116_health.raw', _healthBuf);
     _parseHealthHistory();
   }
+
+  DateTime _histEmptyAt = DateTime.fromMillisecondsSinceEpoch(0);
 
   Future<void> _awaitHistIdle() async {
     final start = DateTime.now();
     while (DateTime.now().difference(start) < const Duration(seconds: 25)) {
       await Future.delayed(const Duration(milliseconds: 300));
+      if (_histEmptyAt.isAfter(start)) break; // ring said "no data that day"
+
       final got = _lastHistAt.millisecondsSinceEpoch > 0;
       if (got &&
           DateTime.now().difference(_lastHistAt) >

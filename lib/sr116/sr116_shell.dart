@@ -1922,6 +1922,32 @@ class _SettingsTab extends StatelessWidget {
                         style: Txt.small.copyWith(
                             color: RC.text, fontFamily: 'monospace')),
                   ),
+                const SizedBox(height: 10),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                      foregroundColor: _accent,
+                      minimumSize: const Size.fromHeight(46)),
+                  onPressed: svc.historyProbing
+                      ? null
+                      : () => svc.probeHistoryCommands(),
+                  icon: svc.historyProbing
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(
+                              strokeWidth: 2, color: _accent))
+                      : const Icon(Icons.manage_search_rounded),
+                  label: Text(svc.historyProbing
+                      ? 'Probing history…'
+                      : 'Probe history commands'),
+                ),
+                if (svc.historyProbeResult != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 12),
+                    child: SelectableText(svc.historyProbeResult!,
+                        style: Txt.small.copyWith(
+                            color: RC.text, fontFamily: 'monospace')),
+                  ),
               ]),
             ),
             const SectionTitle('Privacy'),

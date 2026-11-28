@@ -102,6 +102,16 @@ class SR116Store extends ChangeNotifier {
   int _stepBaseline = 0; // ring count at the start of today
   String _stepBaselineDay = '';
   int _stepPrevDayLast = 0; // last ring count seen on the previous tracked day
+
+  /// Ring-clock seconds before which stored ring history is ignored. Set once
+  /// when the app first switches the ring to LOCAL time: anything older was
+  /// stamped in UTC and would decode shifted by the timezone offset.
+  /// = max(utcNow, localNow) at the switch, so no UTC-stamped record passes.
+  int ringHistCutoff = 0;
+  void setRingHistCutoff(int secs) {
+    ringHistCutoff = secs;
+    save();
+  }
   List<SleepSegment> sleep = [];
 
   int get todaySteps {
@@ -258,6 +268,7 @@ class SR116Store extends ChangeNotifier {
         _stepBaseline = j['stBase'] ?? 0;
         _stepBaselineDay = j['stBaseDay'] ?? '';
         _stepPrevDayLast = j['stPrev'] ?? 0;
+        ringHistCutoff = j['ringCut'] ?? 0;
         pairedRingId = j['pairId'];
         pairedRingName = j['pairName'];
         _appIdHex = j['appId'];
@@ -297,6 +308,7 @@ class SR116Store extends ChangeNotifier {
         'stBase': _stepBaseline,
         'stBaseDay': _stepBaselineDay,
         'stPrev': _stepPrevDayLast,
+        'ringCut': ringHistCutoff,
         'pairId': pairedRingId,
         'pairName': pairedRingName,
         'appId': _appIdHex,

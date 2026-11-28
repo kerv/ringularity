@@ -205,6 +205,21 @@ Uint8List sr116SetUserInfo({
   return sr116BuildPacket(SR116Cmd.setUserInfo, data: d);
 }
 
+/// The ring's clock is set to LOCAL wall-clock seconds (LoraFit parity:
+/// epoch + timezone offset), so its days run local midnight to midnight.
+/// Its timestamps therefore read as local wall-clock time: decode the fields
+/// as if UTC, then rebuild them as a local DateTime (a true instant).
+DateTime sr116RingTime(int secs) {
+  final u = DateTime.fromMillisecondsSinceEpoch(secs * 1000, isUtc: true);
+  return DateTime(u.year, u.month, u.day, u.hour, u.minute, u.second);
+}
+
+/// Current local wall-clock time as ring seconds (see [sr116RingTime]).
+int sr116RingNowSecs() {
+  final now = DateTime.now();
+  return now.millisecondsSinceEpoch ~/ 1000 + now.timeZoneOffset.inSeconds;
+}
+
 /// A fully-parsed FE FC packet.
 class SR116Packet {
   SR116Packet(this.cmd, this.total, this.current, this.data);
