@@ -199,6 +199,16 @@ class SR116Service extends ChangeNotifier {
       _set(SR116Status.idle, 'No ring paired — Settings → Pair a ring.');
       return false;
     }
+    if (_connecting) return false;
+    _connecting = true;
+    try {
+      return await _connectInner();
+    } finally {
+      _connecting = false;
+    }
+  }
+
+  Future<bool> _connectInner() async {
     _set(SR116Status.scanning, 'Looking for ${store.pairedRingName ?? 'your ring'}…');
     try {
       await FlutterBluePlus.turnOn();
@@ -333,6 +343,7 @@ class SR116Service extends ChangeNotifier {
   Timer? _reconnectTimer;
   Timer? _autoSyncTimer;
   Timer? _activityPollTimer;
+  Timer? _heartbeatTimer;
 
   // Pull new offline recordings automatically: once shortly after connecting,
   // then periodically — so a 4-tap voice note appears without a manual sync.
@@ -348,6 +359,15 @@ class SR116Service extends ChangeNotifier {
     _autoSyncTimer = Timer.periodic(const Duration(seconds: 120), (_) {
       if (status == SR116Status.connected) syncRecordings();
     });
+    // Keep the BLE link alive: the ring drops idle connections, so send the
+    // app-heartbeat (0x3E) it expects every 25s while connected.
+    _heartbeatTimer?.cancel();
+    _heartbeatTimer = Timer.periodic(const Duration(seconds: 25), (_) async {
+      if (_write == null) return;
+      try {
+        await _write34(sr116AppHeartbeat());
+      } catch (_) {}
+    });
     // Poll steps more often so the count visibly tracks movement.
     _activityPollTimer?.cancel();
     _activityPollTimer = Timer.periodic(const Duration(seconds: 45), (_) {
@@ -356,9 +376,27 @@ class SR116Service extends ChangeNotifier {
   }
 
   /// Keep the ring connected like the R13 (auto-reconnect on drop).
+  bool _connecting = false;
+
   void startAutoConnect() {
     _autoConnect = true;
-    if (!isConnected) connect();
+    _tryAutoConnect();
+    // Keep trying: the ring drops BLE when idle and only advertises when awake,
+    // so re-attempt periodically (cheap no-op once connected).
+    _reconnectTimer?.cancel();
+    _reconnectTimer = Timer.periodic(const Duration(seconds: 20), (_) {
+      _tryAutoConnect();
+    });
+  }
+
+  Future<void> _tryAutoConnect() async {
+    if (!_autoConnect || isConnected || _connecting) return;
+    if (!store.loaded) {
+      // Pairing hasn't loaded from disk yet — wait a beat and let the timer retry.
+      return;
+    }
+    if (!store.isPaired) return;
+    await connect();
   }
 
   void stopAutoConnect() {
@@ -474,6 +512,7 @@ class SR116Service extends ChangeNotifier {
     _connSub?.cancel();
     _autoSyncTimer?.cancel();
     _activityPollTimer?.cancel();
+    _heartbeatTimer?.cancel();
     _device = null;
     _write = null;
     _notify = null;

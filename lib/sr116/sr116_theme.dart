@@ -4,14 +4,14 @@ import 'package:flutter/material.dart';
 import 'sr116_store.dart';
 
 class RC {
-  static const bg = Color(0xFF0D1015);
-  static const bgTop = Color(0xFF151B26);
-  static const card = Color(0xFF171C25);
-  static const cardHi = Color(0xFF1E2430);
-  static const line = Color(0xFF262D3A);
-  static const text = Color(0xFFEDEFF4);
-  static const muted = Color(0xFF8B93A5);
-  static const faint = Color(0xFF5A6273);
+  static const bg = Color(0xFF07080B); // deep near-black (OLED)
+  static const bgTop = Color(0xFF0E1116);
+  static const card = Color(0xFF13161D); // lifted card base
+  static const cardHi = Color(0xFF1B1F28); // card top highlight / inputs
+  static const line = Color(0xFF232834);
+  static const text = Color(0xFFF2F4F8);
+  static const muted = Color(0xFF8A92A4);
+  static const faint = Color(0xFF565E6E);
 
   static const readiness = Color(0xFF8FD8C4);
   static const sleep = Color(0xFFA3AEFF);
@@ -106,9 +106,10 @@ class GlowBackground extends StatelessWidget {
   Widget build(BuildContext context) => DecoratedBox(
         decoration: BoxDecoration(
           gradient: RadialGradient(
-            center: const Alignment(0, -1.2),
-            radius: 1.3,
-            colors: [tint.withValues(alpha: 0.13), RC.bg],
+            center: const Alignment(0, -1.35),
+            radius: 1.05,
+            colors: [tint.withValues(alpha: 0.055), RC.bg],
+            stops: const [0.0, 0.6],
           ),
         ),
         child: child,
@@ -126,15 +127,20 @@ class RCard extends StatelessWidget {
   final EdgeInsets padding;
   @override
   Widget build(BuildContext context) => Material(
-        color: RC.card,
-        borderRadius: BorderRadius.circular(24),
+        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(22),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: onTap,
           child: Container(
             decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(24),
-              border: Border.all(color: RC.line.withValues(alpha: 0.6)),
+              gradient: const LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [RC.cardHi, RC.card],
+              ),
+              borderRadius: BorderRadius.circular(22),
+              border: Border.all(color: RC.line.withValues(alpha: 0.7)),
             ),
             padding: padding,
             child: child,

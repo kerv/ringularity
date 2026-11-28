@@ -967,6 +967,21 @@ class _InsightsCard extends StatelessWidget {
           ),
           const SizedBox(width: 8),
           Text('TODAY', style: Txt.eyebrow),
+          const Spacer(),
+          Builder(builder: (context) {
+            final store = context.watch<SR116Store>();
+            DateTime? latest;
+            for (final t in [
+              if (store.heartRate.isNotEmpty) store.heartRate.first.at,
+              if (store.activity != null) store.activity!.at,
+              if (store.sleep.isNotEmpty) store.sleep.last.end,
+            ]) {
+              if (latest == null || t.isAfter(latest)) latest = t;
+            }
+            if (latest == null) return const SizedBox.shrink();
+            return Text('updated ${ago(latest)}',
+                style: Txt.small.copyWith(color: RC.faint));
+          }),
         ]),
         const SizedBox(height: 12),
         Text(ins.headline, style: Txt.h2),
@@ -1138,9 +1153,11 @@ class _StageLegend extends StatelessWidget {
 
 // Interactive Zepp-style sleep graph: stage lanes + HR overlay, scrub to inspect.
 class _SleepGraph extends StatefulWidget {
-  const _SleepGraph({required this.night, required this.hr});
+  const _SleepGraph(
+      {required this.night, required this.hr, this.spo2 = const []});
   final List<SleepSegment> night;
   final List<SR116Reading> hr;
+  final List<SR116Reading> spo2;
   @override
   State<_SleepGraph> createState() => _SleepGraphState();
 }
@@ -1219,7 +1236,8 @@ class _SleepGraphState extends State<_SleepGraph> {
             height: 196,
             width: w,
             child: CustomPaint(
-                painter: _SleepGraphPainter(night, widget.hr, start, end, _fx)),
+                painter: _SleepGraphPainter(
+                    night, widget.hr, widget.spo2, start, end, _fx)),
           ),
         );
       }),
@@ -1233,11 +1251,39 @@ class _SleepGraphState extends State<_SleepGraph> {
 }
 
 class _SleepGraphPainter extends CustomPainter {
-  _SleepGraphPainter(this.night, this.hr, this.start, this.end, this.fx);
+  _SleepGraphPainter(
+      this.night, this.hr, this.spo2, this.start, this.end, this.fx);
   final List<SleepSegment> night;
   final List<SR116Reading> hr;
+  final List<SR116Reading> spo2;
   final DateTime start, end;
   final double? fx;
+
+  void _line(Canvas canvas, List<SR116Reading> rs, double Function(DateTime) x,
+      double top, double h, Color color, double width) {
+    if (rs.length < 2) return;
+    var lo = 1 << 30, hi = -(1 << 30);
+    for (final r in rs) {
+      if (r.value < lo) lo = r.value;
+      if (r.value > hi) hi = r.value;
+    }
+    if (hi <= lo) hi = lo + 1;
+    double y(int v) => top + 6 + (1 - (v - lo) / (hi - lo)) * (h - 12);
+    final path = Path();
+    var first = true;
+    for (final r in rs) {
+      final px = x(r.at), py = y(r.value);
+      first ? path.moveTo(px, py) : path.lineTo(px, py);
+      first = false;
+    }
+    canvas.drawPath(
+        path,
+        Paint()
+          ..color = color
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = width
+          ..strokeJoin = StrokeJoin.round);
+  }
 
   // Lane order top->bottom: Awake, REM, Light, Deep.
   static const _laneOf = {3: 0, 4: 1, 2: 2, 1: 3};
@@ -1279,34 +1325,9 @@ class _SleepGraphPainter extends CustomPainter {
       canvas.drawRRect(r, Paint()..color = RC.stage(s.stage));
     }
 
-    // HR overlay in the top strip
-    if (hr.length > 1) {
-      var lo = 999, hi = 0;
-      for (final r in hr) {
-        if (r.value < lo) lo = r.value;
-        if (r.value > hi) hi = r.value;
-      }
-      if (hi <= lo) hi = lo + 1;
-      double hy(int v) => 6 + (1 - (v - lo) / (hi - lo)) * (hrH - 12);
-      final path = Path();
-      var first = true;
-      for (final r in hr) {
-        final px = x(r.at), py = hy(r.value);
-        if (first) {
-          path.moveTo(px, py);
-          first = false;
-        } else {
-          path.lineTo(px, py);
-        }
-      }
-      canvas.drawPath(
-          path,
-          Paint()
-            ..color = RC.heart
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = 1.6
-            ..strokeJoin = StrokeJoin.round);
-    }
+    // SpO2 (dimmer, behind) + HR overlay in the top strip, each self-scaled.
+    _line(canvas, spo2, x, 0, hrH, RC.oxygen.withValues(alpha: 0.55), 1.3);
+    _line(canvas, hr, x, 0, hrH, RC.heart, 1.6);
 
     // scrubber
     if (fx != null) {
@@ -1319,13 +1340,15 @@ class _SleepGraphPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_SleepGraphPainter old) => old.fx != fx || old.night != night;
+  bool shouldRepaint(_SleepGraphPainter old) =>
+      old.fx != fx || old.night != night || old.spo2 != spo2;
 }
 
 class SleepDetailPage extends StatelessWidget {
-  const SleepDetailPage(this.night, this.hr, {super.key});
+  const SleepDetailPage(this.night, this.hr, this.spo2, {super.key});
   final List<SleepSegment> night;
   final List<SR116Reading> hr;
+  final List<SR116Reading> spo2;
 
   Widget _stageRow(int stage, Duration d, Duration total) {
     final pct =
@@ -1385,7 +1408,7 @@ class SleepDetailPage extends StatelessWidget {
                                 ]),
                           ]),
                       const SizedBox(height: 18),
-                      _SleepGraph(night: night, hr: hr),
+                      _SleepGraph(night: night, hr: hr, spo2: spo2),
                       const SizedBox(height: 10),
                       _StageLegend(night),
                     ]),
@@ -1452,15 +1475,19 @@ class _ActivityTab extends StatelessWidget {
     final busy = svc.status == SR116Status.measuring;
     final a = store.activity;
     final night = lastNightSegments(store.sleep, store.heartRate);
-    final nightHr = night.isEmpty
-        ? const <SR116Reading>[]
-        : [
-            for (final r in store.heartRate)
-              if (!r.at.isBefore(night.first.start) &&
-                  !r.at.isAfter(night.last.end))
-                r
-          ]
-        ..sort((a, b) => a.at.compareTo(b.at));
+    List<SR116Reading> inNight(List<SR116Reading> all) {
+      if (night.isEmpty) return const [];
+      final s = night.first.start, e = night.last.end;
+      final out = [
+        for (final r in all)
+          if (!r.at.isBefore(s) && !r.at.isAfter(e)) r
+      ];
+      out.sort((a, b) => a.at.compareTo(b.at));
+      return out;
+    }
+
+    final nightHr = inNight(store.heartRate);
+    final nightSpo2 = inNight(store.spo2);
     const goal = 8000;
     return GlowBackground(
       tint: RC.activity,
@@ -1529,7 +1556,8 @@ class _ActivityTab extends StatelessWidget {
               onTap: night.isEmpty
                   ? null
                   : () => Navigator.of(context).push(MaterialPageRoute(
-                      builder: (_) => SleepDetailPage(night, nightHr))),
+                      builder: (_) =>
+                          SleepDetailPage(night, nightHr, nightSpo2))),
               child: night.isEmpty
                   ? SizedBox(
                       height: 90,
