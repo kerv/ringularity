@@ -134,6 +134,22 @@ class SR116Service extends ChangeNotifier {
   /// offline recording is ring-initiated only (4-tap); "online recording" means
   /// the PHONE mic. So ring-mic push-to-talk needs firmware. Off by default.
   bool pushToTalkEnabled = false;
+
+  /// RING-MIC push-to-talk ("long mic"), reverse-engineered from the sister
+  /// firmware A5DA1001_V132 (same GATT build as SR116, 36/36 handles match):
+  /// on hold the ring sends 0x28 [01] and waits <=500 ms (button still held)
+  /// for the app to answer 0x28 [01 01] = use ring mic ([01]/[01 00] = phone
+  /// mic, legacy). Ring then streams ring-mic audio until release.
+  /// Experimental: everything received during the hold is logged + saved raw.
+  bool ringMicPtt = false;
+  void setRingMicPtt(bool on) {
+    ringMicPtt = on;
+    pushToTalkEnabled = on;
+    notifyListeners();
+  }
+
+  DateTime? _holdAt;
+  final List<String> _pttRaw = []; // "ms cmd tot cur hex" per packet in a hold
   bool _pttActive = false;
   bool get isPushToTalkRecording => _pttActive;
   final Map<int, int> _pttCmdCounts = {}; // packets seen per cmd during a hold
@@ -146,26 +162,44 @@ class SR116Service extends ChangeNotifier {
       if (_pttActive) return;
       _pttActive = true;
       _pttCmdCounts.clear();
+      _pttRaw.clear();
       _parser.reset();
       _set(SR116Status.syncing, '● Recording (holding)…');
-      debugPrint('SR116 PTT DOWN -> controlAudioMode(1)');
-      try {
-        await _write34(sr116ControlAudioMode(1));
-      } catch (e) {
-        debugPrint('SR116 PTT start write failed: $e');
+      if (ringMicPtt) {
+        debugPrint('SR116 LONGMIC DOWN (selection [01 01] already sent)');
+      } else {
+        debugPrint('SR116 PTT DOWN -> controlAudioMode(1)');
+        try {
+          await _write34(sr116ControlAudioMode(1));
+        } catch (e) {
+          debugPrint('SR116 PTT start write failed: $e');
+        }
       }
     } else {
       if (!_pttActive) return;
-      debugPrint('SR116 PTT UP -> controlAudioMode(0); frames='
-          '${_parser.opusFrames.length} cmds=$_pttCmdCounts');
-      try {
-        await _write34(sr116ControlAudioMode(0));
-      } catch (_) {}
+      debugPrint('SR116 PTT UP frames=${_parser.opusFrames.length} '
+          'cmds=$_pttCmdCounts');
+      if (!ringMicPtt) {
+        try {
+          await _write34(sr116ControlAudioMode(0));
+        } catch (_) {}
+      }
       await Future.delayed(const Duration(milliseconds: 800)); // trailing frames
       final frames = List<Uint8List>.from(_parser.opusFrames);
       final ts = _parser.firstAudioTimestamp;
       _pttActive = false;
       debugPrint('SR116 PTT done: ${frames.length} frames, cmds=$_pttCmdCounts');
+      if (_pttRaw.isNotEmpty) {
+        try {
+          final dir = await getApplicationDocumentsDirectory();
+          final f = File('${dir.path}/sr116_longmic_'
+              '${DateTime.now().millisecondsSinceEpoch}.txt');
+          await f.writeAsString(_pttRaw.join('\n'));
+          debugPrint('SR116 LONGMIC raw saved ${f.path} (${_pttRaw.length} pkts)');
+        } catch (e) {
+          debugPrint('SR116 LONGMIC raw save failed: $e');
+        }
+      }
       if (frames.isNotEmpty) {
         await _decodeAndSave(frames, ts);
         await blinkLed(2);
@@ -239,6 +273,16 @@ class SR116Service extends ChangeNotifier {
       try {
         await dev.requestMtu(512);
       } catch (_) {}
+      // LoraFit parity: request high connection priority (7.5-15 ms interval)
+      // once connected. Without it offline uploads crawl (~34 pkt/s) and the
+      // ring abandons long files ~35 s in.
+      try {
+        await dev.requestConnectionPriority(
+            connectionPriorityRequest: ConnectionPriority.high);
+        debugPrint('SR116 connection priority HIGH requested');
+      } catch (e) {
+        debugPrint('SR116 connection priority request failed: $e');
+      }
       final services = await dev.discoverServices();
       // One-time GATT dump (chip/SUOTA recon): list every service + char UUID.
       for (final s in services) {
@@ -302,6 +346,23 @@ class SR116Service extends ChangeNotifier {
       }
       await _notify!.setNotifyValue(true);
       _notifySub = _notify!.onValueReceived.listen(_onNotify);
+      // Long-mic probe: also listen on the secondary notify char ff14 (svc
+      // ff12, handle 0x1f) in case the ring-mic stream is delivered there.
+      _ff14Sub?.cancel();
+      _ff14Sub = null;
+      for (final s in services) {
+        for (final c in s.characteristics) {
+          if (_short(c.uuid) == 'ff14' && c.properties.notify) {
+            try {
+              await c.setNotifyValue(true);
+              _ff14Sub = c.onValueReceived.listen(_onFf14);
+              debugPrint('SR116 ff14 notify subscribed');
+            } catch (e) {
+              debugPrint('SR116 ff14 subscribe failed: $e');
+            }
+          }
+        }
+      }
       _connSub = dev.connectionState.listen((s) {
         if (s == BluetoothConnectionState.disconnected) _onDisconnected();
       });
@@ -354,12 +415,18 @@ class SR116Service extends ChangeNotifier {
       store.markSynced();
     });
     _autoSyncTimer = Timer.periodic(const Duration(seconds: 120), (_) {
-      if (status == SR116Status.connected) syncRecordings();
+      // Skip automatic retries of a file that already stalled (it restarts
+      // from packet 1 every time and ties the ring up); a manual sync retries.
+      if (status == SR116Status.connected && !_stalledFilePending) {
+        syncRecordings();
+      }
     });
-    // Keep the BLE link alive: the ring drops idle connections, so send the
-    // app-heartbeat (0x3E) it expects every 25s while connected.
+    // App heartbeat (0x3E) every 2 s — LoraFit parity (c97.T = 2000 ms).
+    // The ring arms a 5 s heartbeat watchdog after the first 0x3E (V132
+    // 0x1000a5c8: elapsed >= 0x1388 -> "ble heartbeat timeout") which cancels
+    // audio uploads; at our old 25 s interval long offline pulls died ~35 s in.
     _heartbeatTimer?.cancel();
-    _heartbeatTimer = Timer.periodic(const Duration(seconds: 25), (_) async {
+    _heartbeatTimer = Timer.periodic(const Duration(seconds: 2), (_) async {
       if (_write == null) return;
       try {
         await _write34(sr116AppHeartbeat());
@@ -525,6 +592,7 @@ class SR116Service extends ChangeNotifier {
 
   void _onDisconnected() {
     _notifySub?.cancel();
+    _ff14Sub?.cancel();
     _connSub?.cancel();
     _autoSyncTimer?.cancel();
     _activityPollTimer?.cancel();
@@ -549,11 +617,35 @@ class SR116Service extends ChangeNotifier {
   }
 
   // ---------------------------------------------------------------- notify
+  StreamSubscription<List<int>>? _ff14Sub;
+  int _ff14Count = 0;
+  void _onFf14(List<int> value) {
+    _ff14Count++;
+    final hex = value.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+    if (_pttActive) {
+      final ms = _holdAt == null
+          ? -1
+          : DateTime.now().difference(_holdAt!).inMilliseconds;
+      _pttRaw.add('$ms ff14 len=${value.length} $hex');
+    }
+    if (_ff14Count <= 20 || _ff14Count % 50 == 0) {
+      debugPrint('SR116 ff14 #$_ff14Count len=${value.length} '
+          '[${hex.length > 80 ? hex.substring(0, 80) : hex}]');
+    }
+  }
+
   void _onNotify(List<int> value) {
     final packets = _parser.add(value);
     for (final p in packets) {
       // During a push-to-talk hold, tally every packet type and dump the first
       // of each so we can see how live audio is delivered.
+      if (_pttActive || (ringMicPtt && p.cmd == 0x28)) {
+        final ms = _holdAt == null
+            ? -1
+            : DateTime.now().difference(_holdAt!).inMilliseconds;
+        _pttRaw.add('$ms ${p.cmd.toRadixString(16)} ${p.total} ${p.current} '
+            '${p.data.map((b) => b.toRadixString(16).padLeft(2, '0')).join()}');
+      }
       if (_pttActive && p.cmd != 0x28) {
         final n = (_pttCmdCounts[p.cmd] ?? 0) + 1;
         _pttCmdCounts[p.cmd] = n;
@@ -572,10 +664,31 @@ class SR116Service extends ChangeNotifier {
       switch (p.cmd) {
         case SR116Cmd.getOfflineAudio: // 0x34 — audio frames (parser collected)
           _lastAudioAt = DateTime.now();
+          // Header total/current = packet count / index for the file (per the
+          // V132 upload builder, fields 0x710/0x712). Used to detect a stalled
+          // vs completed transfer instead of guessing from silence.
+          _audioPkts++;
+          if (_audioPkts == 1) _audioFirstCur = p.current;
+          _audioTotal = p.total;
+          _audioCur = p.current;
+          if (_audioPkts == 1 || _audioPkts % 500 == 0) {
+            debugPrint('SR116 0x34 pkt#$_audioPkts tot=${p.total} '
+                'cur=${p.current} len=${p.data.length}');
+          }
           break;
         case 0x28: // press-and-hold gesture: [01]=down/start, [02]=up/release
           if (p.data.isNotEmpty && (p.data[0] == 1 || p.data[0] == 2)) {
             final down = p.data[0] == 1;
+            if (down && ringMicPtt && !_pttActive) {
+              // Must land within 500 ms of the hold: bypass the write queue and
+              // use write-without-response (33f3 props 0x0c allow it).
+              _holdAt = DateTime.now();
+              final sel = sr116BuildPacket(0x28, data: [0x01, 0x01]);
+              _write?.write(sel, withoutResponse: true).then((_) {
+                debugPrint('SR116 LONGMIC selection [01 01] sent +'
+                    '${DateTime.now().difference(_holdAt!).inMilliseconds}ms');
+              }, onError: (e) => debugPrint('SR116 LONGMIC selection failed: $e'));
+            }
             onPressHold?.call(down);
             if (pushToTalkEnabled) _handlePtt(down);
           }
@@ -705,6 +818,12 @@ class SR116Service extends ChangeNotifier {
   Future<void> _doWrite(List<int> pkt) async {
     final c = _write;
     if (c == null) return;
+    if (pkt.length >= 4 && pkt[2] != 0x3e) {
+      // Diagnostic: every command the app sends (to correlate with the ring
+      // cancelling long offline uploads mid-transfer).
+      debugPrint('SR116 TX cmd=0x${(pkt[2] | (pkt[3] << 8)).toRadixString(16)} '
+          'len=${pkt.length}${_audioPkts > 0 ? ' (during pull pkt#$_audioPkts)' : ''}');
+    }
     for (var attempt = 0;; attempt++) {
       try {
         await c
@@ -727,6 +846,10 @@ class SR116Service extends ChangeNotifier {
   /// Pull every stored recording: for each file, request it, save it, then
   /// send the 0x36 clear so the ring advances to the next (without clearing we
   /// kept re-pulling the first file). Dedup guard stops if a pull repeats.
+  /// Set when a pull stalls before current==total; cleared on a complete
+  /// pull or an empty ring. Blocks the 2-min auto-sync from re-pulling it.
+  bool _stalledFilePending = false;
+
   Future<SR116Recording?> syncRecordings() async {
     if (_pttActive) return null; // don't reset the parser mid push-to-talk
     if (!isConnected || _write == null) {
@@ -747,6 +870,7 @@ class SR116Service extends ChangeNotifier {
 
     // Nothing stored — don't sit through the long transfer wait.
     if (fileCount == 0) {
+      _stalledFilePending = false;
       _set(SR116Status.connected, 'No recordings on the ring.');
       return null;
     }
@@ -759,6 +883,18 @@ class SR116Service extends ChangeNotifier {
     for (var iter = 0; iter < maxIter; iter++) {
       final frames = await _pullOneFile();
       if (frames.isEmpty) break; // nothing (more) on the ring
+      if (!_lastPullComplete) {
+        _stalledFilePending = true;
+        // Partial transfer: do NOT save (it would duplicate on the next pull,
+        // since the ring restarts the file) and do NOT send the 0x36 delete.
+        debugPrint('SR116 pull INCOMPLETE: ${frames.length} frames, '
+            'cur=$_audioCur/$_audioTotal — not saved, not cleared');
+        _set(SR116Status.connected,
+            'Transfer stalled at $_audioCur/$_audioTotal packets; '
+            'nothing saved. Try sync again.');
+        return last;
+      }
+      _stalledFilePending = false;
       final sig = _sigOf(frames);
       if (prevSig != null && sig == prevSig) break; // clear didn't advance
       prevSig = sig;
@@ -788,22 +924,60 @@ class SR116Service extends ChangeNotifier {
     return last;
   }
 
-  /// Request one offline file and collect its Opus frames until idle.
+  int _audioPkts = 0;
+  int _audioTotal = 0;
+  int _audioCur = 0;
+  int _audioFirstCur = 0;
+  bool _lastPullComplete = true;
+
+  /// Request one offline file and collect its Opus frames until the ring
+  /// reports the last packet (header current >= total). A silence before
+  /// that is a stall: wait up to 20 s for it to resume, else report partial.
   Future<List<Uint8List>> _pullOneFile() async {
     _parser.reset();
     _lastAudioAt = DateTime.fromMillisecondsSinceEpoch(0);
+    _audioPkts = 0;
+    _audioTotal = 0;
+    _audioCur = 0;
+    _audioFirstCur = 0;
+    _lastPullComplete = true;
     await _write34(sr116StopTransfer());
     await Future.delayed(const Duration(milliseconds: 1200));
     await _write34(sr116RequestOfflineAudio());
     final start = DateTime.now();
-    while (DateTime.now().difference(start) < const Duration(seconds: 120)) {
+    var stallLogged = false;
+    // Long files (10+ min ≈ 30k+ frames) need more than the old 2 min cap.
+    while (DateTime.now().difference(start) < const Duration(minutes: 15)) {
       await Future.delayed(const Duration(milliseconds: 300));
       final n = _parser.opusFrames.length;
-      // Transfer finished (idle after receiving data).
-      if (n > 0 &&
-          DateTime.now().difference(_lastAudioAt) >
-              const Duration(milliseconds: 2500)) {
+      final idle = DateTime.now().difference(_lastAudioAt);
+      // Trust the header only if it looks like a real packet count (>1);
+      // otherwise fall back to the old 2.5 s idle rule.
+      final headerOk = _audioTotal > 1;
+      final reachedEnd = headerOk ? _audioCur >= _audioTotal
+          : idle > const Duration(milliseconds: 2500);
+      if (n > 0 && reachedEnd && idle > const Duration(milliseconds: 800)) {
+        debugPrint('SR116 pull complete: $_audioPkts pkts, '
+            'cur=$_audioCur/$_audioTotal (first cur=$_audioFirstCur), '
+            '$n frames');
         break;
+      }
+      if (n > 0 && headerOk && !reachedEnd &&
+          idle > const Duration(milliseconds: 2500)) {
+        if (!stallLogged) {
+          stallLogged = true;
+          debugPrint('SR116 pull stalled at cur=$_audioCur/$_audioTotal '
+              '($_audioPkts pkts, $n frames) — waiting');
+        }
+        if (idle > const Duration(seconds: 20)) {
+          // Header fields unusable (total 0/1)? Fall back to old behaviour.
+          _lastPullComplete = false;
+          debugPrint('SR116 pull gave up: cur=$_audioCur/$_audioTotal '
+              'complete=$_lastPullComplete');
+          break;
+        }
+      } else {
+        stallLogged = false;
       }
       // Nothing is coming — don't hang for 2 minutes.
       if (n == 0 &&
@@ -967,6 +1141,142 @@ class SR116Service extends ChangeNotifier {
       debugPrint('SR116 OTA check: $e');
     } finally {
       firmwareChecking = false;
+      notifyListeners();
+    }
+  }
+
+  // --------------------------------------------- GATT fingerprint vs V132
+  // Expected attribute table decoded from the sister-ring firmware
+  // A5DA1001_V132.bin (app.bin @0x38d08..0x39149). Services = start handle,
+  // characteristics = value handle (what Android's getInstanceId reports).
+  // If the SR116 matches handle-for-handle, its BLE stack was built from the
+  // same config as V132.
+  static const List<(String, String, int, int)> _v132Gatt = [
+    ('svc', 'fef5', 0x01, 0),
+    ('chr', '5f78df94-798c-46f5-990a-b3eb6a065c88', 0x03, 0x10),
+    ('chr', '8082caa8-41a6-4021-91c6-56f9b954cc34', 0x06, 0x0a),
+    ('chr', '724249f0-5ec3-4b5f-8804-42345af08651', 0x08, 0x0a),
+    ('chr', '6c53db25-47a1-45fe-a022-7c92fb334fd4', 0x0a, 0x02),
+    ('chr', '9d84b9a3-000c-49d8-9183-855b673fda31', 0x0c, 0x0a),
+    ('chr', '457871e8-d516-4ca1-9116-57d0b17b9cb2', 0x0e, 0x0e),
+    ('chr', '64b4e8b5-0de5-401b-a21d-acc8db3b913a', 0x10, 0x02),
+    ('chr', '42c3dfdd-77be-4d9c-8454-8f875267fb3b', 0x12, 0x02),
+    ('chr', 'b7de1eea-823d-43bb-a3af-c4903dfce23c', 0x14, 0x02),
+    ('svc', '56ff', 0x15, 0),
+    ('chr', '33f3', 0x17, 0x0c),
+    ('chr', '33f4', 0x19, 0x10),
+    ('svc', 'ff12', 0x1b, 0),
+    ('chr', 'ff15', 0x1d, 0x06),
+    ('chr', 'ff14', 0x1f, 0x10),
+    ('svc', '1800', 0x21, 0),
+    ('chr', '2a00', 0x23, 0x02),
+    ('chr', '2a01', 0x25, 0x02),
+    ('svc', '1801', 0x26, 0),
+    ('chr', '2a05', 0x28, 0x20),
+    ('svc', '180f', 0x2a, 0),
+    ('chr', '2a19', 0x2c, 0x12),
+    ('svc', '180a', 0x2e, 0),
+    ('chr', '2a50', 0x30, 0x02),
+    ('svc', '1812', 0x31, 0),
+    ('chr', '2a4a', 0x33, 0x02),
+    ('chr', '2a4c', 0x35, 0x04),
+    ('chr', '2a4b', 0x37, 0x02),
+    ('chr', '2a4d', 0x39, 0x1a),
+    ('chr', '2a4d', 0x3d, 0x1a),
+    ('chr', '2a4d', 0x41, 0x1a),
+    ('chr', '2a4d', 0x45, 0x1a),
+    ('chr', '2a4d', 0x49, 0x12),
+    ('chr', '2a33', 0x4d, 0x12),
+    ('chr', '2a4e', 0x50, 0x06),
+  ];
+  static const _gattChannel = MethodChannel('ringularity/gatt');
+  String? gattCompareResult;
+  bool gattComparing = false;
+
+  static String _shortStr(String u) {
+    final s = u.toLowerCase();
+    if (s.length == 36 &&
+        s.endsWith('-0000-1000-8000-00805f9b34fb') &&
+        s.startsWith('0000')) {
+      return s.substring(4, 8);
+    }
+    return s;
+  }
+
+  static String _h(int v) => '0x${v.toRadixString(16).padLeft(2, '0')}';
+
+  /// Read the live ring's real ATT handles (via a second, read-only native
+  /// GATT client) and compare them with the V132 attribute table.
+  Future<void> compareGattWithV132() async {
+    final id = store.pairedRingId;
+    if (id == null || !isConnected) {
+      gattCompareResult = 'Connect the ring first.';
+      notifyListeners();
+      return;
+    }
+    gattComparing = true;
+    gattCompareResult = null;
+    notifyListeners();
+    try {
+      final raw = await _gattChannel
+          .invokeListMethod<Map<dynamic, dynamic>>('handles', {'address': id});
+      final live = <(String, String, int, int)>[
+        for (final r in raw ?? const <Map<dynamic, dynamic>>[])
+          if (r['kind'] != 'dsc')
+            (
+              r['kind'] as String,
+              _shortStr(r['uuid'] as String),
+              r['handle'] as int,
+              r['props'] as int,
+            ),
+      ];
+      for (final r in live) {
+        debugPrint('SR116 GATTFP live ${r.$1} ${r.$2} h=${_h(r.$3)} '
+            'props=${_h(r.$4)}');
+      }
+      // Match each expected row to an unused live row with the same
+      // kind+uuid+handle (2a4d repeats, so match on handle too).
+      final used = <int>{};
+      final lines = <String>[];
+      var ok = 0;
+      for (final e in _v132Gatt) {
+        final i = live.indexWhere(
+            (l) => l.$1 == e.$1 && l.$2 == e.$2 && l.$3 == e.$3);
+        final label = '${e.$1 == 'svc' ? 'SVC' : '  chr'} '
+            '${e.$2.length > 8 ? e.$2.substring(0, 8) : e.$2} @${_h(e.$3)}';
+        if (i >= 0 && !used.contains(i)) {
+          used.add(i);
+          final propsOk = e.$1 == 'svc' || live[i].$4 == e.$4;
+          if (propsOk) ok++;
+          lines.add('${propsOk ? '✓' : '≈'} $label'
+              '${propsOk ? '' : ' props ${_h(live[i].$4)}≠${_h(e.$4)}'}');
+        } else {
+          final other = live.indexWhere((l) => l.$1 == e.$1 && l.$2 == e.$2);
+          lines.add('✗ $label'
+              '${other >= 0 ? ' (ring: ${_h(live[other].$3)})' : ' (missing)'}');
+        }
+      }
+      final extra = [
+        for (var i = 0; i < live.length; i++)
+          if (!used.contains(i)) live[i],
+      ];
+      for (final x in extra) {
+        lines.add('+ extra ${x.$1} ${x.$2} @${_h(x.$3)}');
+      }
+      final total = _v132Gatt.length;
+      final verdict = ok == total && extra.isEmpty
+          ? 'IDENTICAL to V132 ($ok/$total attributes, same handles + props).'
+          : '$ok/$total match V132; ${extra.length} extra on ring.';
+      gattCompareResult = '$verdict\n\n${lines.join('\n')}';
+      debugPrint('SR116 GATTFP verdict: $verdict');
+      for (final l in lines) {
+        debugPrint('SR116 GATTFP $l');
+      }
+    } catch (e) {
+      gattCompareResult = 'GATT read failed: $e';
+      debugPrint('SR116 GATTFP error: $e');
+    } finally {
+      gattComparing = false;
       notifyListeners();
     }
   }
@@ -1155,6 +1465,7 @@ class SR116Service extends ChangeNotifier {
   @override
   void dispose() {
     _notifySub?.cancel();
+    _ff14Sub?.cancel();
     _connSub?.cancel();
     super.dispose();
   }

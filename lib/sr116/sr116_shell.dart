@@ -1771,6 +1771,19 @@ class _SettingsTab extends StatelessWidget {
                     svc.applyBackgroundSync();
                   },
                 ),
+                const Divider(color: RC.line, height: 1),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  activeThumbColor: _accent,
+                  title: const Text('Ring-mic push-to-talk (experimental)',
+                      style: Txt.body),
+                  subtitle: Text(
+                      'Hold the ring to record with its mic, release to stop. '
+                      'Probe mode: logs everything the ring sends.',
+                      style: Txt.small),
+                  value: svc.ringMicPtt,
+                  onChanged: (v) => svc.setRingMicPtt(v),
+                ),
               ]),
             ),
             const SectionTitle('Ring settings'),
@@ -1882,6 +1895,32 @@ class _SettingsTab extends StatelessWidget {
                     padding: const EdgeInsets.only(top: 12),
                     child: Text(svc.firmwareCheckResult!,
                         style: Txt.small.copyWith(color: RC.text)),
+                  ),
+                const SizedBox(height: 10),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                      foregroundColor: _accent,
+                      minimumSize: const Size.fromHeight(46)),
+                  onPressed: svc.gattComparing
+                      ? null
+                      : () => svc.compareGattWithV132(),
+                  icon: svc.gattComparing
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(
+                              strokeWidth: 2, color: _accent))
+                      : const Icon(Icons.fingerprint_rounded),
+                  label: Text(svc.gattComparing
+                      ? 'Reading GATT…'
+                      : 'Compare GATT with V132'),
+                ),
+                if (svc.gattCompareResult != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 12),
+                    child: SelectableText(svc.gattCompareResult!,
+                        style: Txt.small.copyWith(
+                            color: RC.text, fontFamily: 'monospace')),
                   ),
               ]),
             ),

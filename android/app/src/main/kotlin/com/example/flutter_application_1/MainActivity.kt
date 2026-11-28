@@ -31,5 +31,18 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "ringularity/gatt")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "handles" -> {
+                        val addr = call.argument<String>("address")
+                        if (addr == null) { result.error("ARG", "address required", null); return@setMethodCallHandler }
+                        GattProbe.dump(applicationContext, addr) { rows, err ->
+                            if (rows != null) result.success(rows) else result.error("GATT", err, null)
+                        }
+                    }
+                    else -> result.notImplemented()
+                }
+            }
     }
 }
