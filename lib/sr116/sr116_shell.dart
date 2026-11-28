@@ -21,15 +21,39 @@ class SR116Shell extends StatefulWidget {
   State<SR116Shell> createState() => _SR116ShellState();
 }
 
-class _SR116ShellState extends State<SR116Shell> {
+class _SR116ShellState extends State<SR116Shell> with WidgetsBindingObserver {
   int index = 0;
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      context.read<SR116Service>().startAutoConnect();
+    WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      final svc = context.read<SR116Service>();
+      final store = context.read<SR116Store>();
+      svc.startAutoConnect();
+      // Android only allows starting the foreground service while the app is
+      // visible, so apply it here once settings have loaded (the call inside
+      // startAutoConnect can run before the store is loaded).
+      for (var i = 0; i < 50 && !store.loaded; i++) {
+        await Future.delayed(const Duration(milliseconds: 100));
+      }
+      svc.applyBackgroundSync();
     });
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Re-assert the foreground service whenever the app comes to the front.
+    if (state == AppLifecycleState.resumed) {
+      context.read<SR116Service>().applyBackgroundSync();
+    }
   }
 
   @override
@@ -1784,6 +1808,53 @@ class _SettingsTab extends StatelessWidget {
                   value: svc.ringMicPtt,
                   onChanged: (v) => svc.setRingMicPtt(v),
                 ),
+                const Divider(color: RC.line, height: 1),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  activeThumbColor: _accent,
+                  title: const Text('Ask Gemini on push-to-talk (experimental)',
+                      style: Txt.body),
+                  subtitle: Text(
+                      'Short ring clips (≤30 s, last 15 min) are sent to Google '
+                      'Gemini with your API key; the reply is spoken. Audio '
+                      'leaves the phone only while this is on.',
+                      style: Txt.small),
+                  value: context.watch<SR116Store>().geminiEnabled,
+                  onChanged: (v) {
+                    context.read<SR116Store>().setGemini(enabled: v);
+                    svc.applyBackgroundSync();
+                  },
+                ),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Gemini API key', style: Txt.body),
+                  subtitle: Text(
+                      context.watch<SR116Store>().geminiKey.isEmpty
+                          ? 'Not set — get one free at aistudio.google.com'
+                          : 'Set (…${context.watch<SR116Store>().geminiKey.length > 4 ? context.watch<SR116Store>().geminiKey.substring(context.watch<SR116Store>().geminiKey.length - 4) : ''})',
+                      style: Txt.small),
+                  trailing: const Icon(Icons.edit_outlined, color: RC.faint),
+                  onTap: () => _editText(context, 'Gemini API key',
+                      context.read<SR116Store>().geminiKey,
+                      (v) => context.read<SR116Store>().setGemini(key: v),
+                      obscure: true),
+                ),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Gemini model', style: Txt.body),
+                  subtitle: Text(context.watch<SR116Store>().geminiModel,
+                      style: Txt.small),
+                  trailing: const Icon(Icons.edit_outlined, color: RC.faint),
+                  onTap: () => _editText(context, 'Gemini model',
+                      context.read<SR116Store>().geminiModel,
+                      (v) => context.read<SR116Store>().setGemini(model: v)),
+                ),
+                if (svc.geminiStatus != null)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: SelectableText(svc.geminiStatus!,
+                        style: Txt.small.copyWith(color: RC.text)),
+                  ),
               ]),
             ),
             const SectionTitle('Ring settings'),
@@ -2042,3 +2113,30 @@ class _SettingsTab extends StatelessWidget {
 }
 
 String _2(int n) => n.toString().padLeft(2, '0');
+
+
+Future<void> _editText(BuildContext context, String title, String initial,
+    void Function(String) onSave,
+    {bool obscure = false}) async {
+  final c = TextEditingController(text: initial);
+  final v = await showDialog<String>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: Text(title),
+      content: TextField(
+        controller: c,
+        obscureText: obscure,
+        autocorrect: false,
+        enableSuggestions: false,
+      ),
+      actions: [
+        TextButton(
+            onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+        TextButton(
+            onPressed: () => Navigator.pop(ctx, c.text),
+            child: const Text('Save')),
+      ],
+    ),
+  );
+  if (v != null) onSave(v);
+}

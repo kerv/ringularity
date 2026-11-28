@@ -111,6 +111,19 @@ class SR116Store extends ChangeNotifier {
 
   /// Ring-mic push-to-talk (long mic) enabled — persisted.
   bool ringMicPtt = false;
+
+  /// Experimental "Ask Gemini" on push-to-talk. Key is the user's own Google
+  /// AI Studio key, kept only in this app's private storage.
+  bool geminiEnabled = false;
+  String geminiKey = '';
+  String geminiModel = 'gemini-2.5-flash';
+  void setGemini({bool? enabled, String? key, String? model}) {
+    if (enabled != null) geminiEnabled = enabled;
+    if (key != null) geminiKey = key.trim();
+    if (model != null && model.trim().isNotEmpty) geminiModel = model.trim();
+    save();
+    notifyListeners();
+  }
   void setRingHistCutoff(int secs) {
     ringHistCutoff = secs;
     save();
@@ -273,6 +286,9 @@ class SR116Store extends ChangeNotifier {
         _stepPrevDayLast = j['stPrev'] ?? 0;
         ringHistCutoff = j['ringCut'] ?? 0;
         ringMicPtt = j['ringMic'] ?? false;
+        geminiEnabled = j['gemOn'] ?? false;
+        geminiKey = j['gemKey'] ?? '';
+        geminiModel = j['gemModel'] ?? 'gemini-2.5-flash';
         pairedRingId = j['pairId'];
         pairedRingName = j['pairName'];
         _appIdHex = j['appId'];
@@ -314,6 +330,9 @@ class SR116Store extends ChangeNotifier {
         'stPrev': _stepPrevDayLast,
         'ringCut': ringHistCutoff,
         'ringMic': ringMicPtt,
+        'gemOn': geminiEnabled,
+        'gemKey': geminiKey,
+        'gemModel': geminiModel,
         'pairId': pairedRingId,
         'pairName': pairedRingName,
         'appId': _appIdHex,

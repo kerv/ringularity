@@ -18,6 +18,7 @@ import 'package:path_provider/path_provider.dart';
 import 'sr116_protocol.dart';
 import 'sr116_store.dart';
 import 'sr116_suota.dart';
+import 'sr116_gemini.dart';
 import 'sr116_transcriber.dart';
 
 String _short(Guid g) {
@@ -169,6 +170,7 @@ class SR116Service extends ChangeNotifier {
       _parser.reset();
       _set(SR116Status.syncing, '● Recording (holding)…');
       if (ringMicPtt) {
+        SR116Gemini.instance.stopSpeaking();
         debugPrint('SR116 LONGMIC DOWN (selection [01 01] already sent)');
       } else {
         debugPrint('SR116 PTT DOWN -> controlAudioMode(1)');
@@ -204,10 +206,11 @@ class SR116Service extends ChangeNotifier {
         }
       }
       if (frames.isNotEmpty) {
-        await _decodeAndSave(frames, ts);
+        final rec = await _decodeAndSave(frames, ts);
         await blinkLed(2);
         _set(SR116Status.connected,
             'Saved push-to-talk clip (${(frames.length * 0.02).toStringAsFixed(1)}s).');
+        _askGemini(rec, live: true);
       } else {
         _set(SR116Status.connected, 'Push-to-talk: no live audio received.');
       }
@@ -397,6 +400,10 @@ class SR116Service extends ChangeNotifier {
         await _write34(sr116BlinkLed(1)); // visible "connected" confirmation
       } catch (_) {}
       _startAutoSync();
+      // Settings are certainly loaded by now: (re)apply the foreground service
+      // (background sync / Ask Gemini). The startup call can run before the
+      // store has loaded and wrongly stop it.
+      applyBackgroundSync();
       return true;
     } catch (e) {
       _set(SR116Status.idle, 'Connect failed: $e');
@@ -456,7 +463,10 @@ class SR116Service extends ChangeNotifier {
   /// the background so the sync loop keeps running with the app backgrounded.
   Future<void> applyBackgroundSync() async {
     try {
-      final on = store.backgroundSync && store.isPaired;
+      // Ask Gemini also needs the foreground service: Android blocks network
+      // for backgrounded apps (blocked=APP_BACKGROUND kills the sockets), and a
+      // foreground service keeps the process "not in background".
+      final on = (store.backgroundSync || store.geminiEnabled) && store.isPaired;
       await _bgChannel.invokeMethod(on ? 'start' : 'stop');
     } catch (e) {
       debugPrint('SR116 bgsync channel: $e');
@@ -940,6 +950,7 @@ class SR116Service extends ChangeNotifier {
       prevSig = sig;
 
       last = await _decodeAndSave(frames, _parser.firstAudioTimestamp);
+      _askGemini(last, live: false);
       saved++;
 
       if (fileCount != null && fileCount > 0) {
@@ -1319,6 +1330,45 @@ class SR116Service extends ChangeNotifier {
       gattComparing = false;
       notifyListeners();
     }
+  }
+
+  // ------------------------------------------- experimental Ask Gemini
+  static const int geminiMaxClipSec = 30; // longer = a note/meeting, not a question
+  static const Duration geminiMaxAge = Duration(minutes: 15);
+  Future<void> _geminiQueue = Future.value();
+  String? geminiStatus;
+
+  /// Send a short, recent ring clip to Gemini and speak the reply. Live
+  /// push-to-talk clips and clips that arrive by sync (incl. background sync)
+  /// both qualify; long recordings and stale clips are skipped.
+  void _askGemini(SR116Recording rec, {required bool live}) {
+    if (!store.geminiEnabled || store.geminiKey.isEmpty) return;
+    if (rec.durationSec > geminiMaxClipSec || rec.durationSec < 0.6) return;
+    if (!live && DateTime.now().difference(rec.recordedAt) > geminiMaxAge) {
+      debugPrint('SR116 GEMINI skip stale clip ${rec.id}');
+      return;
+    }
+    _geminiQueue = _geminiQueue.then((_) async {
+      try {
+        geminiStatus = 'Asking Gemini…';
+        _set(status == SR116Status.idle ? SR116Status.idle : SR116Status.connected,
+            'Asking Gemini…');
+        final wav = Uint8List.fromList(await File(rec.wavPath).readAsBytes());
+        final ex = await SR116Gemini.instance.ask(wav,
+            apiKey: store.geminiKey,
+            model: store.geminiModel,
+            recordedAt: rec.recordedAt);
+        debugPrint('SR116 GEMINI heard="${ex.heard}" reply="${ex.reply}"');
+        geminiStatus = 'You: ${ex.heard}\nGemini: ${ex.reply}';
+        await SR116Gemini.instance.speak(ex.reply);
+        _set(status == SR116Status.idle ? SR116Status.idle : SR116Status.connected,
+            'Gemini: ${ex.reply}');
+      } catch (e) {
+        geminiStatus = 'Gemini error: $e';
+        debugPrint('SR116 GEMINI error: $e');
+        notifyListeners();
+      }
+    });
   }
 
   // ------------------------------------------------- SUOTA firmware flash

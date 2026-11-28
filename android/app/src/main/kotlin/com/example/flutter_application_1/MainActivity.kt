@@ -2,13 +2,53 @@ package com.example.flutter_application_1
 
 import android.content.Intent
 import android.provider.Settings
+import android.speech.tts.TextToSpeech
+import java.util.Locale
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
+    private var tts: TextToSpeech? = null
+    private var ttsReady = false
+    private var pendingSpeech: String? = null
+
+    private fun speak(text: String) {
+        val engine = tts
+        if (engine != null && ttsReady) {
+            engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "ringularity")
+            return
+        }
+        pendingSpeech = text
+        if (engine == null) {
+            tts = TextToSpeech(applicationContext) { status ->
+                ttsReady = status == TextToSpeech.SUCCESS
+                if (ttsReady) {
+                    tts?.language = Locale.getDefault()
+                    pendingSpeech?.let { tts?.speak(it, TextToSpeech.QUEUE_FLUSH, null, "ringularity") }
+                    pendingSpeech = null
+                }
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        tts?.shutdown()
+        tts = null
+        super.onDestroy()
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        // Android built-in text-to-speech (Gemini replies spoken on the phone).
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "ringularity/tts")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "speak" -> { speak(call.argument<String>("text") ?: ""); result.success(true) }
+                    "stop" -> { tts?.stop(); result.success(true) }
+                    else -> result.notImplemented()
+                }
+            }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "ringularity/scroll")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
