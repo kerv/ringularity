@@ -212,7 +212,6 @@ class SR116Service extends ChangeNotifier {
   }
 
   Future<bool> _connectInner() async {
-    _set(SR116Status.scanning, 'Looking for ${store.pairedRingName ?? 'your ring'}…');
     try {
       await FlutterBluePlus.turnOn();
     } catch (_) {}
@@ -223,53 +222,12 @@ class SR116Service extends ChangeNotifier {
           .timeout(const Duration(seconds: 8));
     } catch (_) {}
 
-    ScanResult? found;
-    final sub = FlutterBluePlus.onScanResults.listen((results) {
-      for (final r in results) {
-        final n = r.advertisementData.advName;
-        final isRing = n.toUpperCase().startsWith('SR116') ||
-            r.advertisementData.serviceUuids.any((g) => _short(g) == 'fef5');
-        // Match the paired ring by address OR by name. BLE rings often rotate
-        // their advertised address, which breaks an address-only match even
-        // though the ring is right there — the name (SR116-xxxx) is stable and
-        // unique per ring, so fall back to it.
-        final mine = r.device.remoteId.str == store.pairedRingId ||
-            (store.pairedRingName != null &&
-                n.isNotEmpty &&
-                n == store.pairedRingName);
-        if (isRing) {
-          debugPrint('SR116 scan saw: name="$n" id=${r.device.remoteId.str} '
-              'rssi=${r.rssi} svcs=${r.advertisementData.serviceUuids.map(_short).join(",")} mine=$mine');
-          // Prefer the exact paired ring, but fall back to any SR116 device —
-          // the user has one ring, and the advertised address can rotate so an
-          // exact match alone makes it undiscoverable.
-          if (mine) {
-            found = r;
-          } else {
-            found ??= r;
-          }
-        }
-      }
-    });
-    await FlutterBluePlus.startScan(
-        timeout: const Duration(seconds: 10),
-        androidScanMode: AndroidScanMode.lowLatency);
-    final start = DateTime.now();
-    while (found == null &&
-        DateTime.now().difference(start) < const Duration(seconds: 11)) {
-      await Future.delayed(const Duration(milliseconds: 200));
-    }
-    await FlutterBluePlus.stopScan();
-    await sub.cancel();
-
-    if (found == null) {
-      _set(SR116Status.idle,
-          '${store.pairedRingName ?? 'Ring'} not found. Wake it and retry.');
-      return false;
-    }
-
-    final dev = found!.device;
-    deviceName = found!.advertisementData.advName;
+    // Connect DIRECTLY to the paired ring by id — the LoraFit approach. We do
+    // NOT scan: once the ring is bonded it connects to Android and stops
+    // advertising, so a scan can never find it. A direct connect by id attaches
+    // to the bonded ring (or initiates a connection when it is in range/awake).
+    final dev = BluetoothDevice.fromId(store.pairedRingId!);
+    deviceName = store.pairedRingName ?? 'SR116';
     _set(SR116Status.connecting, 'Connecting to $deviceName…');
     try {
       // Clear Android's stale GATT cache first (LoraFit's refreshDeviceCache
