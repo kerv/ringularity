@@ -50,7 +50,18 @@ migrate_working_dir/
 
 # Diagnostics
 app.*.symbols
-app.*.map.jsonandroid/build/
+app.*.map.json
+
+# Build output
+android/build/
+
+# Android-only app — other Flutter platform scaffolding (flutter regenerates
+# these on `pub get`; we never ship them)
+/ios/
+/linux/
+/macos/
+/windows/
+/web/
 
 # Reverse-engineering reference (vendor code — never commit)
 lorafit-decompiled/
