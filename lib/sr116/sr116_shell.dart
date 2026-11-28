@@ -2192,36 +2192,63 @@ class _SettingsTab extends StatelessWidget {
 String _2(int n) => n.toString().padLeft(2, '0');
 
 
-/// One-time Hermes pairing: the enrollment secret is typed in, sent once,
-/// and the text field/controller are cleared and disposed immediately.
+/// One-time Hermes pairing: the enrollment secret is typed in and sent once.
+/// The dialog owns its controller (disposed only after the route is gone, so
+/// the closing animation never touches a disposed controller) and clears the
+/// field as soon as the secret is read.
 Future<void> _pairHermesDialog(BuildContext context, SR116Service svc) async {
-  final c = TextEditingController();
   final secret = await showDialog<String>(
     context: context,
     barrierDismissible: false,
-    builder: (ctx) => AlertDialog(
-      title: const Text('Pair with Hermes'),
-      content: TextField(
-        controller: c,
-        obscureText: true,
-        autocorrect: false,
-        enableSuggestions: false,
-        keyboardType: TextInputType.visiblePassword,
-        decoration: const InputDecoration(labelText: 'Enrollment secret'),
-      ),
-      actions: [
-        TextButton(
-            onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-        TextButton(
-            onPressed: () => Navigator.pop(ctx, c.text),
-            child: const Text('Pair')),
-      ],
-    ),
+    builder: (_) => const _HermesPairDialog(),
   );
-  c.clear();
-  c.dispose();
   if (secret == null || secret.isEmpty) return;
   final msg = await svc.pairHermes(secret);
   if (!context.mounted) return;
   ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+}
+
+class _HermesPairDialog extends StatefulWidget {
+  const _HermesPairDialog();
+  @override
+  State<_HermesPairDialog> createState() => _HermesPairDialogState();
+}
+
+class _HermesPairDialogState extends State<_HermesPairDialog> {
+  final _c = TextEditingController();
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final v = _c.text;
+    _c.clear(); // don't keep the secret in UI state
+    Navigator.pop(context, v);
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+        title: const Text('Pair with Hermes'),
+        content: TextField(
+          controller: _c,
+          obscureText: true,
+          autocorrect: false,
+          enableSuggestions: false,
+          keyboardType: TextInputType.visiblePassword,
+          decoration: const InputDecoration(labelText: 'Enrollment secret'),
+          onSubmitted: (_) => _submit(),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () {
+                _c.clear();
+                Navigator.pop(context);
+              },
+              child: const Text('Cancel')),
+          TextButton(onPressed: _submit, child: const Text('Pair')),
+        ],
+      );
 }
