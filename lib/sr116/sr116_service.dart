@@ -3,12 +3,14 @@
 // server. Self-contained (own flutter_blue_plus usage) so it never collides
 // with the R13 BleService.
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
+import 'package:http/http.dart' as http;
 import 'package:opus_dart/opus_dart.dart';
 import 'package:opus_flutter/opus_flutter.dart' as opus_flutter;
 import 'package:path_provider/path_provider.dart';
@@ -303,6 +305,7 @@ class SR116Service extends ChangeNotifier {
                     .join(' ');
                 if (cu == SR116Uuids.suotaVersionChar && v.isNotEmpty) {
                   suotaVersion = v[0];
+                  store.setDeviceInfo(suota: v[0]);
                 }
                 debugPrint('SR116 SUOTA_$name len=${v.length} raw=[$hex] '
                     'read=${props.read} notify=${props.notify}');
@@ -633,6 +636,11 @@ class SR116Service extends ChangeNotifier {
                 .join(':');
             manufacturerCode = u16(8);
             productModel = u16(10);
+            store.setDeviceInfo(
+                fw: fwVersion,
+                mac: deviceMac,
+                model: productModel,
+                mfr: manufacturerCode);
             debugPrint('SR116 deviceInfo: fw=$fwVersion mac=$deviceMac '
                 'mfr=0x${manufacturerCode!.toRadixString(16)}($manufacturerCode) '
                 'model=0x${productModel!.toRadixString(16)}($productModel) '
@@ -921,6 +929,58 @@ class SR116Service extends ChangeNotifier {
     if (isConnected) {
       await _write34(sr116SetAuxFunction(
           wearHand: store.wearHand, brightness: store.ledBrightness));
+    }
+  }
+
+  // ------------------------------------------------------ firmware OTA check
+  String? firmwareCheckResult;
+  bool firmwareChecking = false;
+
+  /// Make the same OTA update check LoraFit makes (same URL). Sends only the
+  /// product code + firmware version — no MAC, account or location — so nothing
+  /// personal leaves the device. Reports whether a newer firmware is published.
+  Future<void> checkFirmware() async {
+    final code = store.devProjectCode;
+    final fw = store.devFw ?? fwVersion;
+    if (code == null || fw == null) {
+      firmwareCheckResult = 'Connect the ring once first to read its version.';
+      notifyListeners();
+      return;
+    }
+    firmwareChecking = true;
+    firmwareCheckResult = null;
+    notifyListeners();
+    try {
+      final uri = Uri.parse(
+          'https://api.lorafitwq.com/api/app/ota/getNewOtaPackage'
+          '?deviceVersion=$fw&code=$code&auditStatus=1');
+      final resp = await http.get(uri, headers: const {
+        'appType': 'lorafit',
+        'appVersion': '1.1.18-gp',
+        'osType': 'android',
+      }).timeout(const Duration(seconds: 15));
+      if (resp.statusCode != 200) {
+        firmwareCheckResult = 'Server error (${resp.statusCode}).';
+      } else {
+        final j = jsonDecode(resp.body) as Map<String, dynamic>;
+        final ble = (j['data'] as Map?)?['ble'];
+        if (ble == null) {
+          firmwareCheckResult =
+              'Up to date (v$fw) — no newer firmware published.';
+        } else {
+          final m = ble as Map;
+          final v = m['version'] ?? m['versionName'] ?? m['newVersion'] ?? '?';
+          firmwareCheckResult =
+              '🎉 Update available: v$v! Tell me — we can fetch & study it.';
+          debugPrint('SR116 OTA package found: $m');
+        }
+      }
+    } catch (e) {
+      firmwareCheckResult = 'Check failed (no network?).';
+      debugPrint('SR116 OTA check: $e');
+    } finally {
+      firmwareChecking = false;
+      notifyListeners();
     }
   }
 

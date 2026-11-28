@@ -1636,20 +1636,13 @@ class _SettingsTab extends StatelessWidget {
                 _row('Battery',
                     svc.batteryPercent != null ? '${svc.batteryPercent}%' : '–'),
                 const Divider(color: RC.line, height: 24),
-                _row('Status', svc.isConnected ? 'Connected' : 'Disconnected'),
-                if (svc.fwVersion != null) ...[
-                  const Divider(color: RC.line, height: 24),
-                  _row('Firmware', 'v${svc.fwVersion}'),
-                ],
-                if (svc.productModel != null) ...[
-                  const Divider(color: RC.line, height: 24),
-                  _row('Model',
-                      '0x${svc.productModel!.toRadixString(16).toUpperCase()}'),
-                ],
-                if (svc.suotaVersion != null) ...[
-                  const Divider(color: RC.line, height: 24),
-                  _row('SUOTA', 'v${svc.suotaVersion}'),
-                ],
+                _row(
+                    'Status',
+                    svc.isConnected
+                        ? 'Connected'
+                        : store.lastSyncAt != null
+                            ? 'Idle · synced ${ago(store.lastSyncAt!)}'
+                            : 'Idle'),
                 if (svc.isRecording != null) ...[
                   const Divider(color: RC.line, height: 24),
                   _row('Recording', svc.isRecording! ? '● Live' : 'Idle'),
@@ -1842,6 +1835,53 @@ class _SettingsTab extends StatelessWidget {
                     padding: const EdgeInsets.only(top: 10),
                     child: Text('Changes apply next time the ring connects.',
                         style: Txt.small.copyWith(color: RC.faint)),
+                  ),
+              ]),
+            ),
+            const SectionTitle('Firmware'),
+            RCard(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                if (store.devFw == null)
+                  Text('Connect the ring once to read its firmware.',
+                      style: Txt.small)
+                else ...[
+                  _row('Version', 'v${store.devFw}'),
+                  const Divider(color: RC.line, height: 24),
+                  _row('Model',
+                      '0x${store.devModel!.toRadixString(16).toUpperCase()}'),
+                  const Divider(color: RC.line, height: 24),
+                  _row('Project code', store.devProjectCode ?? '–'),
+                  const Divider(color: RC.line, height: 24),
+                  _row('MAC', store.devMac ?? '–'),
+                  if (store.devSuota != null) ...[
+                    const Divider(color: RC.line, height: 24),
+                    _row('SUOTA', 'v${store.devSuota}'),
+                  ],
+                ],
+                const SizedBox(height: 16),
+                FilledButton.tonalIcon(
+                  style: FilledButton.styleFrom(
+                      backgroundColor: _accent.withValues(alpha: 0.14),
+                      foregroundColor: _accent,
+                      minimumSize: const Size.fromHeight(46)),
+                  onPressed: svc.firmwareChecking
+                      ? null
+                      : () => svc.checkFirmware(),
+                  icon: svc.firmwareChecking
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(
+                              strokeWidth: 2, color: _accent))
+                      : const Icon(Icons.system_update_alt_rounded),
+                  label: Text(
+                      svc.firmwareChecking ? 'Checking…' : 'Check for firmware'),
+                ),
+                if (svc.firmwareCheckResult != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 12),
+                    child: Text(svc.firmwareCheckResult!,
+                        style: Txt.small.copyWith(color: RC.text)),
                   ),
               ]),
             ),

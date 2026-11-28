@@ -168,6 +168,23 @@ class SR116Store extends ChangeNotifier {
     lastSyncAt = DateTime.now();
     save();
   }
+
+  // Persisted device metadata (shown in Settings even while disconnected).
+  int? devFw;
+  String? devMac;
+  int? devModel;
+  int? devMfr;
+  int? devSuota;
+  String? get devProjectCode =>
+      (devModel != null && devMfr != null) ? '$devModel-$devMfr' : null;
+  void setDeviceInfo({int? fw, String? mac, int? model, int? mfr, int? suota}) {
+    if (fw != null) devFw = fw;
+    if (mac != null) devMac = mac;
+    if (model != null) devModel = model;
+    if (mfr != null) devMfr = mfr;
+    if (suota != null) devSuota = suota;
+    save();
+  }
   String? _appIdHex;
   bool get isPaired => pairedRingId != null;
 
@@ -247,6 +264,11 @@ class SR116Store extends ChangeNotifier {
         lastSyncAt = j['lastSync'] != null
             ? DateTime.fromMillisecondsSinceEpoch(j['lastSync'])
             : null;
+        devFw = j['devFw'];
+        devMac = j['devMac'];
+        devModel = j['devModel'];
+        devMfr = j['devMfr'];
+        devSuota = j['devSuota'];
       }
     } catch (e) {
       debugPrint('SR116Store load failed: $e');
@@ -279,6 +301,11 @@ class SR116Store extends ChangeNotifier {
         'pairName': pairedRingName,
         'appId': _appIdHex,
         'lastSync': lastSyncAt?.millisecondsSinceEpoch,
+        'devFw': devFw,
+        'devMac': devMac,
+        'devModel': devModel,
+        'devMfr': devMfr,
+        'devSuota': devSuota,
       };
 
   void setProfile(

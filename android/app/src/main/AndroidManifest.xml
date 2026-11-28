@@ -8,6 +8,8 @@
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <!-- Live transcription (phone mic) -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Whisper model download + firmware OTA check -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <!-- Background sync foreground service (keeps the BLE link/sync alive) -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
