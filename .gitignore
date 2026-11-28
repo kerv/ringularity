@@ -50,4 +50,4 @@ migrate_working_dir/
 
 # Diagnostics
 app.*.symbols
-app.*.map.json
+app.*.map.jsonandroid/build/

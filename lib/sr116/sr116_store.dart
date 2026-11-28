@@ -1,0 +1,215 @@
+// Local, private persistence for the SR116 recorder ring: recordings (WAV on
+// disk + metadata/transcript) and on-demand health readings. JSON in app docs,
+// audio files in a subfolder. Nothing leaves the device.
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:path_provider/path_provider.dart';
+
+import '../r13/r13_store.dart' show SleepSegment;
+
+class SR116Activity {
+  SR116Activity(this.steps, this.distanceM, this.calories, this.at);
+  final int steps;
+  final int distanceM;
+  final int calories;
+  final DateTime at;
+  Map<String, dynamic> toJson() =>
+      {'s': steps, 'd': distanceM, 'c': calories, 't': at.millisecondsSinceEpoch};
+  static SR116Activity fromJson(Map<String, dynamic> j) => SR116Activity(
+      j['s'] ?? 0,
+      j['d'] ?? 0,
+      j['c'] ?? 0,
+      DateTime.fromMillisecondsSinceEpoch(j['t'] ?? 0));
+}
+
+class SR116Recording {
+  SR116Recording({
+    required this.id,
+    required this.recordedAt,
+    required this.durationSec,
+    required this.wavPath,
+    this.transcript,
+    this.language,
+  });
+
+  final String id;
+  final DateTime recordedAt;
+  final double durationSec;
+  final String wavPath;
+  String? transcript;
+  String? language;
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        't': recordedAt.millisecondsSinceEpoch,
+        'dur': durationSec,
+        'wav': wavPath,
+        'transcript': transcript,
+        'lang': language,
+      };
+
+  static SR116Recording fromJson(Map<String, dynamic> j) => SR116Recording(
+        id: j['id'],
+        recordedAt: DateTime.fromMillisecondsSinceEpoch(j['t']),
+        durationSec: (j['dur'] as num).toDouble(),
+        wavPath: j['wav'],
+        transcript: j['transcript'],
+        language: j['lang'],
+      );
+}
+
+class SR116Reading {
+  SR116Reading(this.at, this.value);
+  final DateTime at;
+  final int value;
+  Map<String, dynamic> toJson() => {'t': at.millisecondsSinceEpoch, 'v': value};
+  static SR116Reading fromJson(Map<String, dynamic> j) =>
+      SR116Reading(DateTime.fromMillisecondsSinceEpoch(j['t']), j['v']);
+}
+
+class SR116Store extends ChangeNotifier {
+  final List<SR116Recording> recordings = [];
+  final List<SR116Reading> heartRate = [];
+  final List<SR116Reading> spo2 = [];
+  SR116Activity? activity;
+  List<SleepSegment> sleep = [];
+  bool autoTranscribe = true;
+  bool autoHr = false;
+  bool loaded = false;
+  Timer? _saveTimer;
+
+  Future<File> _file() async {
+    final d = await getApplicationDocumentsDirectory();
+    return File('${d.path}/sr116_data.json');
+  }
+
+  Future<Directory> recordingsDir() async {
+    final d = await getApplicationDocumentsDirectory();
+    final r = Directory('${d.path}/sr116_recordings');
+    if (!await r.exists()) await r.create(recursive: true);
+    return r;
+  }
+
+  Future<void> load() async {
+    try {
+      final f = await _file();
+      if (await f.exists()) {
+        final j = jsonDecode(await f.readAsString()) as Map<String, dynamic>;
+        recordings
+          ..clear()
+          ..addAll((j['recordings'] as List? ?? [])
+              .map((e) => SR116Recording.fromJson(e)));
+        heartRate
+          ..clear()
+          ..addAll(
+              (j['hr'] as List? ?? []).map((e) => SR116Reading.fromJson(e)));
+        spo2
+          ..clear()
+          ..addAll(
+              (j['spo2'] as List? ?? []).map((e) => SR116Reading.fromJson(e)));
+        activity =
+            j['activity'] != null ? SR116Activity.fromJson(j['activity']) : null;
+        sleep = (j['sleep'] as List? ?? [])
+            .map((e) => SleepSegment.fromJson(e))
+            .toList();
+        autoTranscribe = j['autoTranscribe'] ?? true;
+        autoHr = j['autoHr'] ?? false;
+      }
+    } catch (e) {
+      debugPrint('SR116Store load failed: $e');
+    }
+    loaded = true;
+    notifyListeners();
+  }
+
+  Map<String, dynamic> _toJson() => {
+        'recordings': recordings.map((r) => r.toJson()).toList(),
+        'hr': heartRate.map((r) => r.toJson()).toList(),
+        'spo2': spo2.map((r) => r.toJson()).toList(),
+        'activity': activity?.toJson(),
+        'sleep': sleep.map((s) => s.toJson()).toList(),
+        'autoTranscribe': autoTranscribe,
+        'autoHr': autoHr,
+      };
+
+  void setAutoTranscribe(bool v) {
+    autoTranscribe = v;
+    save();
+  }
+
+  void setActivity(SR116Activity a) {
+    activity = a;
+    save();
+  }
+
+  void setSleep(List<SleepSegment> segs) {
+    sleep = segs;
+    save();
+  }
+
+  /// Merge history readings (from the ring's stored HR/SpO2 log), de-duping by
+  /// timestamp, newest first.
+  void mergeReadings(List<SR116Reading> hr, List<SR116Reading> sp) {
+    void merge(List<SR116Reading> into, List<SR116Reading> add) {
+      final seen = into.map((r) => r.at.millisecondsSinceEpoch).toSet();
+      for (final r in add) {
+        if (seen.add(r.at.millisecondsSinceEpoch)) into.add(r);
+      }
+      into.sort((a, b) => b.at.compareTo(a.at));
+      if (into.length > 3000) into.removeRange(3000, into.length);
+    }
+
+    merge(heartRate, hr);
+    merge(spo2, sp);
+    save();
+  }
+
+  void save() {
+    notifyListeners();
+    _saveTimer?.cancel();
+    _saveTimer = Timer(const Duration(milliseconds: 500), () async {
+      try {
+        await (await _file()).writeAsString(jsonEncode(_toJson()));
+      } catch (e) {
+        debugPrint('SR116Store save failed: $e');
+      }
+    });
+  }
+
+  void addRecording(SR116Recording r) {
+    recordings.insert(0, r);
+    save();
+  }
+
+  Future<void> deleteRecording(SR116Recording r) async {
+    recordings.removeWhere((x) => x.id == r.id);
+    try {
+      final f = File(r.wavPath);
+      if (await f.exists()) await f.delete();
+    } catch (_) {}
+    save();
+  }
+
+  void setTranscript(String id, String text, String? lang) {
+    final r = recordings.firstWhere((x) => x.id == id);
+    r.transcript = text;
+    r.language = lang;
+    save();
+  }
+
+  void addHeartRate(int v) {
+    heartRate.insert(0, SR116Reading(DateTime.now(), v));
+    save();
+  }
+
+  void addSpo2(int v) {
+    spo2.insert(0, SR116Reading(DateTime.now(), v));
+    save();
+  }
+
+  SR116Reading? get lastHr => heartRate.isEmpty ? null : heartRate.first;
+  SR116Reading? get lastSpo2 => spo2.isEmpty ? null : spo2.first;
+}

@@ -46,6 +46,11 @@ dependencies:
   path_provider: ^2.1.6
   share_plus: ^13.3.1
   nordic_dfu: ^8.1.0
+  opus_dart: ^3.0.1
+  opus_flutter: ^3.0.3
+  audioplayers: ^6.7.1
+  whisper_ggml: ^2.10.0
+  record: ^6.2.1
 
 dev_dependencies:
   flutter_test:

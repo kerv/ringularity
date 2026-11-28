@@ -137,6 +137,7 @@ class R13Store extends ChangeNotifier {
       series.removeWhere((k, _) => k < cutoff);
     }
     _sleep.removeWhere((k, s) => s.end.millisecondsSinceEpoch < cutoff);
+    sanitizeSleep();
     loaded = true;
     notifyListeners();
   }
@@ -185,6 +186,120 @@ class R13Store extends ChangeNotifier {
     if (!_plausible(s.end) || !s.end.isAfter(s.start)) return;
     _sleep[s.start.millisecondsSinceEpoch] = s;
     save();
+  }
+
+  /// The continuous skin-contact (PPG) sensors. They fire together in one
+  /// sampling burst, so any one reading proves the ring was on the finger;
+  /// when it's taken off, all three stop at once. Steps are motion (zero
+  /// whether asleep or off), stress is derived/bursty, temperature is unused.
+  static const List<R13Metric> _wearMetrics = [
+    R13Metric.heartRate,
+    R13Metric.spo2,
+    R13Metric.hrv,
+  ];
+
+  /// Trims phantom sleep. The ring keeps scoring sleep after it's taken off
+  /// and set down still (motionless on a surface looks like deep sleep); the
+  /// session only ends when something jostles it. But the PPG sensors stop the
+  /// moment it leaves the finger, so real sleep has a wear reading covering it
+  /// (within one sampling interval) while a phantom tail has none.
+  ///
+  /// Wear evidence is the union of HR + SpO2 + HRV readings (any one proves
+  /// wear, so a single failed reading doesn't cause a false trim). For each
+  /// segment: if wear stops partway through (segment runs past the last reading
+  /// + grace), clip its end back to that reading, or drop it if the whole
+  /// segment is past it; if a segment has no wear reading near its start, drop
+  /// it. Grace = one sampling interval + 5 min so ordinary gaps don't trip it.
+  ///
+  /// Idempotent — safe to call on every load and after every sync. Skipped when
+  /// auto sampling is off or no wear data exists (nothing to judge by).
+  int sanitizeSleep() {
+    if (!profile.autoHr && !profile.autoSpo2) return 0;
+    final wear = <int>{};
+    for (final m in _wearMetrics) {
+      final s = _series[m];
+      if (s != null) wear.addAll(s.keys);
+    }
+    if (wear.isEmpty) return 0;
+    final keys = wear.toList()..sort();
+
+    // Grace tracks the densest enabled sensor's cadence.
+    var interval = 30;
+    if (profile.autoHr) interval = profile.autoHrMinutes;
+    if (profile.autoSpo2 && profile.autoSpo2Minutes < interval) {
+      interval = profile.autoSpo2Minutes;
+    }
+    final graceMs = (interval.clamp(5, 30) + 5) * 60 * 1000;
+
+    final toRemove = <int>[];
+    final toReplace = <int, SleepSegment>{};
+    for (final entry in _sleep.entries) {
+      final seg = entry.value;
+      final startMs = seg.start.millisecondsSinceEpoch;
+      final endMs = seg.end.millisecondsSinceEpoch;
+      final prevWear = _floorKey(keys, startMs);
+      final nextWear = _ceilKey(keys, startMs);
+      final lastWear = _floorKey(keys, endMs);
+      final startCovered =
+          (prevWear != null && startMs - prevWear <= graceMs) ||
+              (nextWear != null && nextWear - startMs <= graceMs);
+
+      if (lastWear == null) {
+        // No wear reading anywhere at or before this segment ends.
+        toRemove.add(entry.key);
+      } else if (endMs > lastWear + graceMs) {
+        // Wear stopped partway through: clip the phantom tail to the last
+        // real reading, or drop the segment if it starts after it.
+        if (lastWear <= startMs) {
+          toRemove.add(entry.key);
+        } else {
+          toReplace[entry.key] = SleepSegment(seg.start,
+              DateTime.fromMillisecondsSinceEpoch(lastWear), seg.stage);
+        }
+      } else if (!startCovered) {
+        // Floating segment with no wear reading near its start.
+        toRemove.add(entry.key);
+      }
+    }
+
+    final changed = toRemove.length + toReplace.length;
+    if (changed > 0) {
+      for (final k in toRemove) {
+        _sleep.remove(k);
+      }
+      toReplace.forEach((k, v) => _sleep[k] = v);
+      debugPrint('R13Store: sanitized $changed phantom sleep segment(s)');
+      save();
+    }
+    return changed;
+  }
+
+  /// Largest value in sorted [a] that is <= [x], or null if none.
+  static int? _floorKey(List<int> a, int x) {
+    var lo = 0, hi = a.length;
+    while (lo < hi) {
+      final mid = (lo + hi) >> 1;
+      if (a[mid] <= x) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    return lo > 0 ? a[lo - 1] : null;
+  }
+
+  /// Smallest value in sorted [a] that is >= [x], or null if none.
+  static int? _ceilKey(List<int> a, int x) {
+    var lo = 0, hi = a.length;
+    while (lo < hi) {
+      final mid = (lo + hi) >> 1;
+      if (a[mid] < x) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    return lo < a.length ? a[lo] : null;
   }
 
   void setToday(int steps, int distanceM, int calories) {

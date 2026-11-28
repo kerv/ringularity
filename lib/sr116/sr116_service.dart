@@ -1,0 +1,658 @@
+// SR116 recorder-ring BLE service: scan/connect, pull + Opus-decode offline
+// recordings, and on-demand HR/SpO2 — entirely on-device, nothing to any
+// server. Self-contained (own flutter_blue_plus usage) so it never collides
+// with the R13 BleService.
+import 'dart:async';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter_blue_plus/flutter_blue_plus.dart';
+import 'package:opus_dart/opus_dart.dart';
+import 'package:opus_flutter/opus_flutter.dart' as opus_flutter;
+import 'package:path_provider/path_provider.dart';
+
+import '../r13/r13_store.dart' show SleepSegment;
+import 'sr116_protocol.dart';
+import 'sr116_store.dart';
+import 'sr116_transcriber.dart';
+
+String _short(Guid g) {
+  final s = g.str.toLowerCase();
+  if (s.length == 36 &&
+      s.endsWith('-0000-1000-8000-00805f9b34fb') &&
+      s.startsWith('0000')) {
+    return s.substring(4, 8);
+  }
+  return s;
+}
+
+/// Build a 16-bit mono PCM WAV from signed samples.
+Uint8List sr116PcmToWav(List<int> pcm, {int rate = 16000}) {
+  final dataLen = pcm.length * 2;
+  final b = BytesBuilder();
+  void s(String x) => b.add(x.codeUnits);
+  void u32(int v) =>
+      b.add([v & 0xff, (v >> 8) & 0xff, (v >> 16) & 0xff, (v >> 24) & 0xff]);
+  void u16(int v) => b.add([v & 0xff, (v >> 8) & 0xff]);
+  s('RIFF');
+  u32(36 + dataLen);
+  s('WAVE');
+  s('fmt ');
+  u32(16);
+  u16(1);
+  u16(1);
+  u32(rate);
+  u32(rate * 2);
+  u16(2);
+  u16(16);
+  s('data');
+  u32(dataLen);
+  for (final v in pcm) {
+    final c = v < -32768 ? -32768 : (v > 32767 ? 32767 : v);
+    u16(c & 0xffff);
+  }
+  return b.toBytes();
+}
+
+enum SR116Status { idle, scanning, connecting, connected, syncing, measuring }
+
+class SR116Service extends ChangeNotifier {
+  SR116Service(this.store);
+  final SR116Store store;
+
+  static bool _opusReady = false;
+  static Future<void>? _opusInit;
+
+  BluetoothDevice? _device;
+  BluetoothCharacteristic? _write;
+  BluetoothCharacteristic? _notify;
+  StreamSubscription<List<int>>? _notifySub;
+  StreamSubscription<BluetoothConnectionState>? _connSub;
+
+  final SR116StreamParser _parser = SR116StreamParser();
+  SimpleOpusDecoder? _decoder;
+
+  SR116Status status = SR116Status.idle;
+  String? deviceName;
+  int? batteryPercent;
+  String lastMessage = '';
+
+  // transfer/measure coordination
+  DateTime _lastAudioAt = DateTime.fromMillisecondsSinceEpoch(0);
+  // history capture (sleep 0x22 / health-record 0x24) — multi-packet buffers.
+  final List<int> _sleepBuf = [];
+  final List<int> _healthBuf = [];
+  DateTime _lastHistAt = DateTime.fromMillisecondsSinceEpoch(0);
+  Completer<int>? _hrCompleter;
+  Completer<int>? _spo2Completer;
+  Completer<bool>? _activityCompleter;
+  Completer<int>? _fileCountCompleter;
+
+  /// Fired when the ring's touchpad is pressed-and-held (true = pressed down /
+  /// start, false = released / stop). Used to trigger phone-mic translation.
+  void Function(bool down)? onPressHold;
+
+  bool get isConnected =>
+      status == SR116Status.connected ||
+      status == SR116Status.syncing ||
+      status == SR116Status.measuring;
+
+  void _set(SR116Status s, [String? msg]) {
+    status = s;
+    if (msg != null) lastMessage = msg;
+    debugPrint('SR116: ${s.name}${msg != null ? ' - $msg' : ''}');
+    notifyListeners();
+  }
+
+  static Future<void> _ensureOpus() {
+    return _opusInit ??= () async {
+      initOpus(await opus_flutter.load());
+      _opusReady = true;
+    }();
+  }
+
+  // ---------------------------------------------------------------- connect
+  Future<bool> connect() async {
+    if (isConnected) return true;
+    _set(SR116Status.scanning, 'Scanning for SR116…');
+    try {
+      await FlutterBluePlus.turnOn();
+    } catch (_) {}
+    try {
+      await FlutterBluePlus.adapterState
+          .where((s) => s == BluetoothAdapterState.on)
+          .first
+          .timeout(const Duration(seconds: 8));
+    } catch (_) {}
+
+    ScanResult? found;
+    final sub = FlutterBluePlus.onScanResults.listen((results) {
+      for (final r in results) {
+        final n = r.advertisementData.advName;
+        final isRing = n.toUpperCase().startsWith('SR116') ||
+            r.advertisementData.serviceUuids.any((g) => _short(g) == 'fef5');
+        if (isRing) found ??= r;
+      }
+    });
+    await FlutterBluePlus.startScan(timeout: const Duration(seconds: 10));
+    final start = DateTime.now();
+    while (found == null &&
+        DateTime.now().difference(start) < const Duration(seconds: 11)) {
+      await Future.delayed(const Duration(milliseconds: 200));
+    }
+    await FlutterBluePlus.stopScan();
+    await sub.cancel();
+
+    if (found == null) {
+      _set(SR116Status.idle, 'SR116 not found. Wake the ring and retry.');
+      return false;
+    }
+
+    final dev = found!.device;
+    deviceName = found!.advertisementData.advName;
+    _set(SR116Status.connecting, 'Connecting to $deviceName…');
+    try {
+      await dev.connect(timeout: const Duration(seconds: 20), autoConnect: false);
+      try {
+        await dev.requestMtu(512);
+      } catch (_) {}
+      final services = await dev.discoverServices();
+      for (final s in services) {
+        for (final c in s.characteristics) {
+          switch (_short(c.uuid)) {
+            case SR116Uuids.writeChar:
+              _write = c;
+              break;
+            case SR116Uuids.notifyChar:
+              _notify = c;
+              break;
+          }
+        }
+        if (_short(s.uuid) == '180f') {
+          for (final c in s.characteristics) {
+            if (_short(c.uuid) == '2a19') {
+              try {
+                final v = await c.read();
+                if (v.isNotEmpty) batteryPercent = v[0];
+              } catch (_) {}
+            }
+          }
+        }
+      }
+      if (_write == null || _notify == null) {
+        _set(SR116Status.idle, 'SR116 characteristics missing.');
+        await dev.disconnect();
+        return false;
+      }
+      await _notify!.setNotifyValue(true);
+      _notifySub = _notify!.onValueReceived.listen(_onNotify);
+      _connSub = dev.connectionState.listen((s) {
+        if (s == BluetoothConnectionState.disconnected) _onDisconnected();
+      });
+      _device = dev;
+      await _ensureOpus();
+      _decoder ??= SimpleOpusDecoder(sampleRate: 16000, channels: 1);
+      _set(SR116Status.connected, 'Connected to $deviceName');
+      await _setClock();
+      _startAutoSync();
+      return true;
+    } catch (e) {
+      _set(SR116Status.idle, 'Connect failed: $e');
+      return false;
+    }
+  }
+
+  bool _autoConnect = false;
+  Timer? _reconnectTimer;
+  Timer? _autoSyncTimer;
+
+  // Pull new offline recordings automatically: once shortly after connecting,
+  // then periodically — so a 4-tap voice note appears without a manual sync.
+  void _startAutoSync() {
+    _autoSyncTimer?.cancel();
+    Future.delayed(const Duration(seconds: 2), () async {
+      if (_write == null) return;
+      await syncRecordings();
+      await syncSleep();
+      await syncHealthHistory();
+    });
+    _autoSyncTimer = Timer.periodic(const Duration(seconds: 120), (_) {
+      if (status == SR116Status.connected) syncRecordings();
+    });
+  }
+
+  /// Keep the ring connected like the R13 (auto-reconnect on drop).
+  void startAutoConnect() {
+    _autoConnect = true;
+    if (!isConnected) connect();
+  }
+
+  void stopAutoConnect() {
+    _autoConnect = false;
+    _reconnectTimer?.cancel();
+  }
+
+  void _onDisconnected() {
+    _notifySub?.cancel();
+    _connSub?.cancel();
+    _autoSyncTimer?.cancel();
+    _device = null;
+    _write = null;
+    _notify = null;
+    _set(SR116Status.idle, 'Disconnected');
+    if (_autoConnect) {
+      _reconnectTimer?.cancel();
+      _reconnectTimer = Timer(const Duration(seconds: 4), () {
+        if (_autoConnect && !isConnected) connect();
+      });
+    }
+  }
+
+  Future<void> disconnect() async {
+    try {
+      await _device?.disconnect();
+    } catch (_) {}
+    _onDisconnected();
+  }
+
+  // ---------------------------------------------------------------- notify
+  void _onNotify(List<int> value) {
+    final packets = _parser.add(value);
+    for (final p in packets) {
+      // Log every non-audio packet so we can spot gesture/press-hold events.
+      if (p.cmd != SR116Cmd.getOfflineAudio) {
+        debugPrint('SR116 pkt cmd=0x${p.cmd.toRadixString(16)} '
+            'tot=${p.total} cur=${p.current} '
+            'data=[${p.data.map((b) => b.toRadixString(16).padLeft(2, '0')).join(' ')}]');
+      }
+      switch (p.cmd) {
+        case SR116Cmd.getOfflineAudio: // 0x34 — audio frames (parser collected)
+          _lastAudioAt = DateTime.now();
+          break;
+        case 0x28: // press-and-hold gesture: [01]=down/start, [02]=up/release
+          if (p.data.isNotEmpty) onPressHold?.call(p.data[0] == 1);
+          break;
+        case SR116Cmd.sleepData: // 0x22 — sleep history (multi-packet)
+          _sleepBuf.addAll(p.data);
+          _lastHistAt = DateTime.now();
+          break;
+        case SR116Cmd.healthRecord: // 0x24 — HR/health history (multi-packet)
+          _healthBuf.addAll(p.data);
+          _lastHistAt = DateTime.now();
+          break;
+        case SR116Cmd.queryFileCount: // 0x3D — number of stored offline files
+          debugPrint('SR116 raw 0x3D (file count): '
+              '${p.data.map((b) => b.toRadixString(16).padLeft(2, '0')).join(' ')}');
+          final count = p.data.isEmpty
+              ? 0
+              : (p.data.length >= 2 ? p.data[0] | (p.data[1] << 8) : p.data[0]);
+          if (!(_fileCountCompleter?.isCompleted ?? true)) {
+            _fileCountCompleter!.complete(count);
+          }
+          break;
+        case 0x0B: // HR result: [4B ts][00 00][value]
+          if (p.data.isNotEmpty) {
+            final hr = p.data.last;
+            if (hr > 0 && !(_hrCompleter?.isCompleted ?? true)) {
+              _hrCompleter!.complete(hr);
+            }
+          }
+          break;
+        case 0x18: // SpO2 result
+          if (p.data.isNotEmpty) {
+            final v = p.data.last;
+            if (v > 0 && !(_spo2Completer?.isCompleted ?? true)) {
+              _spo2Completer!.complete(v);
+            }
+          }
+          break;
+        case 0x1D: // current-day steps/distance/calories
+          // Layout decoded from a real packet (30 steps walked):
+          //   [4B LE ts][u16 flag][u16 steps][u32 distance][u16 calories]
+          debugPrint('SR116 raw 0x1D: '
+              '${p.data.map((b) => b.toRadixString(16).padLeft(2, '0')).join(' ')}');
+          if (p.data.length >= 14) {
+            int u32(int o) =>
+                p.data[o] |
+                (p.data[o + 1] << 8) |
+                (p.data[o + 2] << 16) |
+                (p.data[o + 3] << 24);
+            int u16(int o) => p.data[o] | (p.data[o + 1] << 8);
+            // steps u16@6 (confirmed: 30, 277). distance u16@8, calories u16@12
+            // (provisional — both small samples, refine with a longer walk).
+            store.setActivity(SR116Activity(
+                u16(6), u16(8), u16(12), DateTime.now()));
+            if (!(_activityCompleter?.isCompleted ?? true)) {
+              _activityCompleter!.complete(true);
+            }
+          }
+          break;
+      }
+    }
+  }
+
+  Future<void> _write34(List<int> pkt) async {
+    await _write!.write(pkt, withoutResponse: false);
+  }
+
+  // ------------------------------------------------------------ pull audio
+  /// Pull all offline recording data currently on the ring, decode to a WAV,
+  /// and store it. Returns the new recording (or null if nothing came).
+  /// Pull every stored recording: for each file, request it, save it, then
+  /// send the 0x36 clear so the ring advances to the next (without clearing we
+  /// kept re-pulling the first file). Dedup guard stops if a pull repeats.
+  Future<SR116Recording?> syncRecordings() async {
+    if (!isConnected || _write == null) {
+      if (!await connect()) return null;
+    }
+
+    // Ask how many files are stored so we clear with the correct remaining
+    // count (never deleting a file we haven't pulled).
+    _set(SR116Status.syncing, 'Checking ring…');
+    int? fileCount;
+    _fileCountCompleter = Completer<int>();
+    await _write34(sr116BuildPacket(SR116Cmd.queryFileCount));
+    try {
+      fileCount = await _fileCountCompleter!.future
+          .timeout(const Duration(seconds: 5));
+    } catch (_) {}
+    debugPrint('SR116 file count = $fileCount');
+
+    // Nothing stored — don't sit through the long transfer wait.
+    if (fileCount == 0) {
+      _set(SR116Status.connected, 'No recordings on the ring.');
+      return null;
+    }
+
+    SR116Recording? last;
+    var saved = 0;
+    int? prevSig;
+    final maxIter = (fileCount != null && fileCount > 0) ? fileCount : 20;
+
+    for (var iter = 0; iter < maxIter; iter++) {
+      final frames = await _pullOneFile();
+      if (frames.isEmpty) break; // nothing (more) on the ring
+      final sig = _sigOf(frames);
+      if (prevSig != null && sig == prevSig) break; // clear didn't advance
+      prevSig = sig;
+
+      last = await _decodeAndSave(frames, _parser.firstAudioTimestamp);
+      saved++;
+
+      if (fileCount != null && fileCount > 0) {
+        // Known count: safe to clear with the correct remaining so the ring
+        // advances to the next file (never deletes an un-pulled one).
+        final remaining = (fileCount - saved).clamp(0, 65535);
+        await _write34(sr116BuildPacket(SR116Cmd.clearOfflineAudio,
+            data: [remaining & 0xff, (remaining >> 8) & 0xff]));
+        await Future.delayed(const Duration(milliseconds: 800));
+        if (saved >= fileCount) break;
+      } else {
+        // Unknown count: don't risk a destructive clear — stop after one.
+        _set(SR116Status.connected,
+            'Synced 1 recording (ring file-count unknown; re-sync for more).');
+        return last;
+      }
+    }
+
+    _set(SR116Status.connected,
+        saved > 0 ? 'Saved $saved recording(s).' : 'No new recordings.');
+    return last;
+  }
+
+  /// Request one offline file and collect its Opus frames until idle.
+  Future<List<Uint8List>> _pullOneFile() async {
+    _parser.reset();
+    _lastAudioAt = DateTime.fromMillisecondsSinceEpoch(0);
+    await _write34(sr116StopTransfer());
+    await Future.delayed(const Duration(milliseconds: 1200));
+    await _write34(sr116RequestOfflineAudio());
+    final start = DateTime.now();
+    while (DateTime.now().difference(start) < const Duration(seconds: 120)) {
+      await Future.delayed(const Duration(milliseconds: 300));
+      final n = _parser.opusFrames.length;
+      // Transfer finished (idle after receiving data).
+      if (n > 0 &&
+          DateTime.now().difference(_lastAudioAt) >
+              const Duration(milliseconds: 2500)) {
+        break;
+      }
+      // Nothing is coming — don't hang for 2 minutes.
+      if (n == 0 &&
+          DateTime.now().difference(start) > const Duration(seconds: 7)) {
+        break;
+      }
+      if (n > 0) _set(SR116Status.syncing, 'Receiving… $n frames');
+    }
+    return List<Uint8List>.from(_parser.opusFrames);
+  }
+
+  int _sigOf(List<Uint8List> frames) {
+    var h = frames.length;
+    if (frames.isNotEmpty) {
+      for (final b in frames.first) {
+        h = (h * 31 + b) & 0x7fffffff;
+      }
+      for (final b in frames.last) {
+        h = (h * 31 + b) & 0x7fffffff;
+      }
+    }
+    return h;
+  }
+
+  Future<SR116Recording> _decodeAndSave(
+      List<Uint8List> frames, int? tsRaw) async {
+    _set(SR116Status.syncing, 'Decoding ${frames.length} frames…');
+    final pcm = <int>[];
+    for (final f in frames) {
+      try {
+        pcm.addAll(_decoder!.decode(input: f));
+      } catch (_) {}
+    }
+    final wav = sr116PcmToWav(pcm);
+    final dir = await store.recordingsDir();
+    final id = DateTime.now().millisecondsSinceEpoch.toString();
+    final path = '${dir.path}/rec_$id.wav';
+    await File(path).writeAsBytes(wav);
+    // Use the ring's embedded record-time (6-byte ts, seconds or ms), not now.
+    final recordedAt = (tsRaw != null && tsRaw > 0)
+        ? (tsRaw > 100000000000
+            ? DateTime.fromMillisecondsSinceEpoch(tsRaw)
+            : DateTime.fromMillisecondsSinceEpoch(tsRaw * 1000))
+        : DateTime.now();
+    final rec = SR116Recording(
+      id: id,
+      recordedAt: recordedAt,
+      durationSec: pcm.length / 16000.0,
+      wavPath: path,
+    );
+    store.addRecording(rec);
+    // Auto-transcribe in the background (serialized by the transcriber queue);
+    // the transcript appears on the card when done.
+    if (store.autoTranscribe) {
+      SR116Transcriber.instance
+          .transcribeWav(rec.wavPath)
+          .then((text) => store.setTranscript(rec.id, text, 'auto'))
+          .catchError((_) {});
+    }
+    return rec;
+  }
+
+  /// Enable/disable the ring's built-in auto heart-rate (all day, every
+  /// [intervalMin] minutes) — like the R13's periodic HR.
+  Future<void> setAutoHeartRate(bool enable, {int intervalMin = 5}) async {
+    if (!isConnected) {
+      if (!await connect()) return;
+    }
+    await _write34(sr116BuildPacket(SR116Cmd.setAutoHr,
+        data: [0, 0, 23, 59, enable ? 1 : 0, intervalMin]));
+    store.autoHr = enable;
+    store.save();
+    _set(SR116Status.connected,
+        enable ? 'Auto heart rate on (every ${intervalMin}m).' : 'Auto heart rate off.');
+  }
+
+  // ------------------------------------------------------------ health
+  Future<int?> measureHeartRate() async {
+    if (!isConnected) {
+      if (!await connect()) return null;
+    }
+    _set(SR116Status.measuring, 'Measuring heart rate (~60s)…');
+    _hrCompleter = Completer<int>();
+    await _write34(sr116BuildPacket(0x07));
+    try {
+      final hr = await _hrCompleter!.future.timeout(const Duration(seconds: 80));
+      store.addHeartRate(hr);
+      _set(SR116Status.connected, 'Heart rate: $hr bpm');
+      return hr;
+    } catch (_) {
+      _set(SR116Status.connected, 'HR measurement timed out.');
+      return null;
+    }
+  }
+
+  Future<int?> measureSpo2() async {
+    if (!isConnected) {
+      if (!await connect()) return null;
+    }
+    _set(SR116Status.measuring, 'Measuring blood oxygen (~60s)…');
+    _spo2Completer = Completer<int>();
+    await _write34(sr116BuildPacket(0x17, data: [1]));
+    try {
+      final v =
+          await _spo2Completer!.future.timeout(const Duration(seconds: 80));
+      store.addSpo2(v);
+      _set(SR116Status.connected, 'Blood oxygen: $v%');
+      return v;
+    } catch (_) {
+      _set(SR116Status.connected, 'SpO2 measurement timed out.');
+      return null;
+    }
+  }
+
+  Future<void> refreshActivity() async {
+    if (!isConnected) {
+      if (!await connect()) return;
+    }
+    _set(SR116Status.measuring, 'Reading activity…');
+    _activityCompleter = Completer<bool>();
+    await _write34(sr116BuildPacket(SR116Cmd.stepInfo));
+    try {
+      await _activityCompleter!.future.timeout(const Duration(seconds: 8));
+      _set(SR116Status.connected, 'Activity updated.');
+    } catch (_) {
+      _set(SR116Status.connected, 'No activity data.');
+    }
+  }
+
+  // Pull the ring's stored sleep (0x22) + HR/health history (0x24) and dump the
+  // raw bytes to files so we can decode the (not-decompilable) format from real
+  // data — same empirical approach as the audio/steps.
+  Future<void> syncSleep() async {
+    if (_write == null) return;
+    _sleepBuf.clear();
+    _lastHistAt = DateTime.fromMillisecondsSinceEpoch(0);
+    await _write34(sr116BuildPacket(SR116Cmd.sleepData, data: [0]));
+    await _awaitHistIdle();
+    debugPrint('SR116 SLEEP(0x22) collected ${_sleepBuf.length}B');
+    await _saveRaw('sr116_sleep.raw', _sleepBuf);
+    _parseSleep();
+  }
+
+  // Sleep record = 8 bytes: [4B LE ts (sec)][00 00][00][stage@7]. Merge
+  // consecutive same-stage 5-min slots into segments. (Stage read is
+  // PROVISIONAL — this ring appears to only log light/asleep; unverified vs
+  // LoraFit since its parser doesn't decompile.)
+  void _parseSleep() {
+    final b = _sleepBuf;
+    final recs = <List<int>>[];
+    for (var o = 0; o + 8 <= b.length; o += 8) {
+      final ts = b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24);
+      recs.add([ts, b[o + 7]]);
+    }
+    recs.sort((x, y) => x[0].compareTo(y[0]));
+    final segs = <SleepSegment>[];
+    for (final r in recs) {
+      final start = DateTime.fromMillisecondsSinceEpoch(r[0] * 1000);
+      final end = start.add(const Duration(minutes: 5));
+      if (segs.isNotEmpty &&
+          segs.last.stage == r[1] &&
+          start.difference(segs.last.end).inMinutes.abs() <= 1) {
+        final prev = segs.removeLast();
+        segs.add(SleepSegment(prev.start, end, r[1]));
+      } else {
+        segs.add(SleepSegment(start, end, r[1]));
+      }
+    }
+    if (segs.isNotEmpty) store.setSleep(segs);
+  }
+
+  // Health record = 14 bytes: [4B LE ts][00 00][HR@6][SpO2@7][...].
+  void _parseHealthHistory() {
+    final b = _healthBuf;
+    final hr = <SR116Reading>[];
+    final sp = <SR116Reading>[];
+    for (var o = 0; o + 14 <= b.length; o += 14) {
+      final ts = b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24);
+      final at = DateTime.fromMillisecondsSinceEpoch(ts * 1000);
+      final h = b[o + 6], s = b[o + 7];
+      if (h >= 30 && h <= 230) hr.add(SR116Reading(at, h));
+      if (s >= 70 && s <= 100) sp.add(SR116Reading(at, s));
+    }
+    if (hr.isNotEmpty || sp.isNotEmpty) store.mergeReadings(hr, sp);
+  }
+
+  // Set the ring's clock (its date was ~7 months off) so new data is stamped
+  // correctly. 6-byte LE unix seconds + a trailing 0.
+  Future<void> _setClock() async {
+    if (_write == null) return;
+    final secs = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final b = [for (var i = 0; i < 6; i++) (secs >> (i * 8)) & 0xff, 0];
+    await _write34(sr116BuildPacket(SR116Cmd.setTime, data: b));
+  }
+
+  Future<void> syncHealthHistory() async {
+    if (_write == null) return;
+    _healthBuf.clear();
+    _lastHistAt = DateTime.fromMillisecondsSinceEpoch(0);
+    await _write34(sr116BuildPacket(SR116Cmd.healthRecord, data: [0]));
+    await _awaitHistIdle();
+    debugPrint('SR116 HEALTH(0x24) collected ${_healthBuf.length}B');
+    await _saveRaw('sr116_health.raw', _healthBuf);
+    _parseHealthHistory();
+  }
+
+  Future<void> _awaitHistIdle() async {
+    final start = DateTime.now();
+    while (DateTime.now().difference(start) < const Duration(seconds: 25)) {
+      await Future.delayed(const Duration(milliseconds: 300));
+      final got = _lastHistAt.millisecondsSinceEpoch > 0;
+      if (got &&
+          DateTime.now().difference(_lastHistAt) >
+              const Duration(milliseconds: 2000)) {
+        break;
+      }
+      if (!got && DateTime.now().difference(start) > const Duration(seconds: 6)) {
+        break;
+      }
+    }
+  }
+
+  Future<void> _saveRaw(String name, List<int> bytes) async {
+    try {
+      final dir = await getApplicationDocumentsDirectory();
+      await File('${dir.path}/$name').writeAsBytes(bytes);
+      debugPrint('SR116 saved $name (${bytes.length}B)');
+    } catch (e) {
+      debugPrint('SR116 saveRaw $name failed: $e');
+    }
+  }
+
+  @override
+  void dispose() {
+    _notifySub?.cancel();
+    _connSub?.cancel();
+    super.dispose();
+  }
+}

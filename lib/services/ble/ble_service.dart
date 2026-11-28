@@ -268,6 +268,7 @@ class BleService extends ChangeNotifier with WidgetsBindingObserver {
         if (last == null ||
             DateTime.now().difference(last) > const Duration(minutes: 30)) {
           await r13.syncHistory();
+          r13Store.sanitizeSleep();
         }
       } catch (e) {
         debugPrint('R13 refresh failed: $e');
@@ -630,6 +631,9 @@ class BleService extends ChangeNotifier with WidgetsBindingObserver {
       await syncHrvHistory();
       await Future.delayed(const Duration(seconds: 2));
       await syncSleepHistory();
+      // HR synced above; now trim any sleep the ring logged after it was
+      // taken off (no HR behind it) — see R13Store.sanitizeSleep.
+      r13Store.sanitizeSleep();
       _logger.setLastLog("Full Sync Completed");
     } finally {
       _isSyncing = false;
