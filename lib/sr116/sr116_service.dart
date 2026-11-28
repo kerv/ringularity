@@ -126,10 +126,54 @@ class SR116Service extends ChangeNotifier {
   /// Push-to-talk: hold the ring button to record, release to stop — driven by
   /// the ring's own 0x28 button events, so it works whenever the service is
   /// connected (including a background service with no UI open). Needs the ring
-  /// to honour controlAudioMode(1)=start / (0)=stop live streaming; verifying.
-  bool pushToTalkEnabled = true;
+  /// to honour controlAudioMode(1)=start / (0)=stop live streaming.
+  /// TESTED 2026-11-28: ring ACKs 0x30 with [01 00] (final_state 0) and sends no
+  /// audio. LoraFit has no app-side "start ring-mic recording" command at all —
+  /// offline recording is ring-initiated only (4-tap); "online recording" means
+  /// the PHONE mic. So ring-mic push-to-talk needs firmware. Off by default.
+  bool pushToTalkEnabled = false;
   bool _pttActive = false;
   bool get isPushToTalkRecording => _pttActive;
+  final Map<int, int> _pttCmdCounts = {}; // packets seen per cmd during a hold
+
+  /// Hold = controlAudioMode(1) (live stream), release = controlAudioMode(0),
+  /// then decode + save whatever frames arrived. Logs every packet type seen
+  /// during the hold so we can tell how (or whether) live audio is delivered.
+  Future<void> _handlePtt(bool down) async {
+    if (down) {
+      if (_pttActive) return;
+      _pttActive = true;
+      _pttCmdCounts.clear();
+      _parser.reset();
+      _set(SR116Status.syncing, '● Recording (holding)…');
+      debugPrint('SR116 PTT DOWN -> controlAudioMode(1)');
+      try {
+        await _write34(sr116ControlAudioMode(1));
+      } catch (e) {
+        debugPrint('SR116 PTT start write failed: $e');
+      }
+    } else {
+      if (!_pttActive) return;
+      debugPrint('SR116 PTT UP -> controlAudioMode(0); frames='
+          '${_parser.opusFrames.length} cmds=$_pttCmdCounts');
+      try {
+        await _write34(sr116ControlAudioMode(0));
+      } catch (_) {}
+      await Future.delayed(const Duration(milliseconds: 800)); // trailing frames
+      final frames = List<Uint8List>.from(_parser.opusFrames);
+      final ts = _parser.firstAudioTimestamp;
+      _pttActive = false;
+      debugPrint('SR116 PTT done: ${frames.length} frames, cmds=$_pttCmdCounts');
+      if (frames.isNotEmpty) {
+        await _decodeAndSave(frames, ts);
+        await blinkLed(2);
+        _set(SR116Status.connected,
+            'Saved push-to-talk clip (${(frames.length * 0.02).toStringAsFixed(1)}s).');
+      } else {
+        _set(SR116Status.connected, 'Push-to-talk: no live audio received.');
+      }
+    }
+  }
 
   bool get isConnected =>
       status == SR116Status.connected ||
@@ -345,6 +389,17 @@ class SR116Service extends ChangeNotifier {
   void _onNotify(List<int> value) {
     final packets = _parser.add(value);
     for (final p in packets) {
+      // During a push-to-talk hold, tally every packet type and dump the first
+      // of each so we can see how live audio is delivered.
+      if (_pttActive && p.cmd != 0x28) {
+        final n = (_pttCmdCounts[p.cmd] ?? 0) + 1;
+        _pttCmdCounts[p.cmd] = n;
+        if (n == 1) {
+          final head = p.data.take(24).map((b) => b.toRadixString(16).padLeft(2, '0')).join(' ');
+          debugPrint('SR116 PTT first cmd=0x${p.cmd.toRadixString(16)} '
+              'tot=${p.total} cur=${p.current} len=${p.data.length} [$head]');
+        }
+      }
       // Log every non-audio packet so we can spot gesture/press-hold events.
       if (p.cmd != SR116Cmd.getOfflineAudio) {
         debugPrint('SR116 pkt cmd=0x${p.cmd.toRadixString(16)} '
@@ -356,7 +411,11 @@ class SR116Service extends ChangeNotifier {
           _lastAudioAt = DateTime.now();
           break;
         case 0x28: // press-and-hold gesture: [01]=down/start, [02]=up/release
-          if (p.data.isNotEmpty) onPressHold?.call(p.data[0] == 1);
+          if (p.data.isNotEmpty && (p.data[0] == 1 || p.data[0] == 2)) {
+            final down = p.data[0] == 1;
+            onPressHold?.call(down);
+            if (pushToTalkEnabled) _handlePtt(down);
+          }
           break;
         case SR116Cmd.queryDeviceFeature: // 0x37 — recorder capability flags
           // LoraFit maps 4 booleans: remote-recording, recording-storage,
@@ -476,6 +535,7 @@ class SR116Service extends ChangeNotifier {
   /// send the 0x36 clear so the ring advances to the next (without clearing we
   /// kept re-pulling the first file). Dedup guard stops if a pull repeats.
   Future<SR116Recording?> syncRecordings() async {
+    if (_pttActive) return null; // don't reset the parser mid push-to-talk
     if (!isConnected || _write == null) {
       if (!await connect()) return null;
     }
