@@ -146,6 +146,8 @@ class SR116Service extends ChangeNotifier {
   void setRingMicPtt(bool on) {
     ringMicPtt = on;
     pushToTalkEnabled = on;
+    store.ringMicPtt = on;
+    store.save();
     notifyListeners();
   }
 
@@ -232,6 +234,11 @@ class SR116Service extends ChangeNotifier {
 
   // ---------------------------------------------------------------- connect
   Future<bool> connect() async {
+    // Restore the persisted ring-mic push-to-talk switch.
+    if (store.ringMicPtt && !ringMicPtt) {
+      ringMicPtt = true;
+      pushToTalkEnabled = true;
+    }
     if (isConnected) return true;
     if (!store.isPaired) {
       _set(SR116Status.idle, 'No ring paired — Settings → Pair a ring.');
@@ -661,7 +668,7 @@ class SR116Service extends ChangeNotifier {
         }
       }
       // Log every non-audio packet so we can spot gesture/press-hold events.
-      if (p.cmd != SR116Cmd.getOfflineAudio) {
+      if (p.cmd != SR116Cmd.getOfflineAudio && p.cmd != 0x32) {
         debugPrint('SR116 pkt cmd=0x${p.cmd.toRadixString(16)} '
             'tot=${p.total} cur=${p.current} '
             'data=[${p.data.map((b) => b.toRadixString(16).padLeft(2, '0')).join(' ')}]');
@@ -782,6 +789,10 @@ class SR116Service extends ChangeNotifier {
             final hr = p.data.last;
             if (hr > 0 && !(_hrCompleter?.isCompleted ?? true)) {
               _hrCompleter!.complete(hr);
+            } else if (hr >= 30 && hr <= 230) {
+              // Late / replayed result (V132 queues it and sends on reconnect).
+              store.addHeartRate(hr);
+              debugPrint('SR116 late HR result stored: $hr bpm');
             }
           }
           break;
@@ -790,6 +801,9 @@ class SR116Service extends ChangeNotifier {
             final v = p.data.last;
             if (v > 0 && !(_spo2Completer?.isCompleted ?? true)) {
               _spo2Completer!.complete(v);
+            } else if (v >= 70 && v <= 100) {
+              store.addSpo2(v);
+              debugPrint('SR116 late SpO2 result stored: $v%');
             }
           }
           break;
@@ -862,8 +876,22 @@ class SR116Service extends ChangeNotifier {
   /// pull or an empty ring. Blocks the 2-min auto-sync from re-pulling it.
   bool _stalledFilePending = false;
 
+  bool _syncingRecordings = false;
+
   Future<SR116Recording?> syncRecordings() async {
     if (_pttActive) return null; // don't reset the parser mid push-to-talk
+    // Never run two pulls at once (startup sync + timer/button overlapped and
+    // saved the same file twice).
+    if (_syncingRecordings) return null;
+    _syncingRecordings = true;
+    try {
+      return await _syncRecordingsInner();
+    } finally {
+      _syncingRecordings = false;
+    }
+  }
+
+  Future<SR116Recording?> _syncRecordingsInner() async {
     if (!isConnected || _write == null) {
       if (!await connect()) return null;
     }
@@ -1490,7 +1518,12 @@ class SR116Service extends ChangeNotifier {
       _set(SR116Status.connected, 'Heart rate: $hr bpm');
       return hr;
     } catch (_) {
-      _set(SR116Status.connected, 'HR measurement timed out.');
+      // Stop the measurement so the sensor's green LED doesn't keep running
+      // (V132 keeps its measurement session open until told otherwise).
+      try {
+        await _write34(sr116BuildPacket(SR116Cmd.closeHeartRate));
+      } catch (_) {}
+      _set(SR116Status.connected, 'HR measurement timed out (sensor stopped).');
       return null;
     }
   }
@@ -1509,7 +1542,11 @@ class SR116Service extends ChangeNotifier {
       _set(SR116Status.connected, 'Blood oxygen: $v%');
       return v;
     } catch (_) {
-      _set(SR116Status.connected, 'SpO2 measurement timed out.');
+      try {
+        await _write34(sr116BuildPacket(SR116Cmd.closeHeartRate));
+      } catch (_) {}
+      _set(SR116Status.connected,
+          'SpO2 measurement timed out (sensor stopped).');
       return null;
     }
   }

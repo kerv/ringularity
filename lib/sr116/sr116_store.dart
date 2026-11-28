@@ -108,6 +108,9 @@ class SR116Store extends ChangeNotifier {
   /// stamped in UTC and would decode shifted by the timezone offset.
   /// = max(utcNow, localNow) at the switch, so no UTC-stamped record passes.
   int ringHistCutoff = 0;
+
+  /// Ring-mic push-to-talk (long mic) enabled — persisted.
+  bool ringMicPtt = false;
   void setRingHistCutoff(int secs) {
     ringHistCutoff = secs;
     save();
@@ -269,6 +272,7 @@ class SR116Store extends ChangeNotifier {
         _stepBaselineDay = j['stBaseDay'] ?? '';
         _stepPrevDayLast = j['stPrev'] ?? 0;
         ringHistCutoff = j['ringCut'] ?? 0;
+        ringMicPtt = j['ringMic'] ?? false;
         pairedRingId = j['pairId'];
         pairedRingName = j['pairName'];
         _appIdHex = j['appId'];
@@ -309,6 +313,7 @@ class SR116Store extends ChangeNotifier {
         'stBaseDay': _stepBaselineDay,
         'stPrev': _stepPrevDayLast,
         'ringCut': ringHistCutoff,
+        'ringMic': ringMicPtt,
         'pairId': pairedRingId,
         'pairName': pairedRingName,
         'appId': _appIdHex,

@@ -227,7 +227,9 @@ class SR116Packet {
   final int total;
   final int current;
   final Uint8List data;
-  bool get isAudio => cmd == SR116Cmd.getOfflineAudio;
+  /// Opus audio: 0x34 = offline-file upload, 0x32 = live ring-mic stream
+  /// ("long mic", V132). Both: [u32 ts][00 00] + N x 40-byte Opus frames.
+  bool get isAudio => cmd == SR116Cmd.getOfflineAudio || cmd == 0x32;
 }
 
 /// Incremental parser for the `33f4` notification stream. Handles packets that
