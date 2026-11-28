@@ -77,6 +77,17 @@ class SR116Service extends ChangeNotifier {
   int? batteryPercent;
   String lastMessage = '';
 
+  // Device info (cmd 0x25). firmwareVersion is the raw u16 the OTA server wants
+  // as `deviceVersion`; projectCode ("<product_model>-<manufacturer_code>", both
+  // decimal) is the OTA `code` param — matches how LoraFit builds it.
+  int? fwVersion;
+  String? deviceMac;
+  int? manufacturerCode;
+  int? productModel;
+  String? get projectCode => (productModel != null && manufacturerCode != null)
+      ? '$productModel-$manufacturerCode'
+      : null;
+
   // transfer/measure coordination
   DateTime _lastAudioAt = DateTime.fromMillisecondsSinceEpoch(0);
   // history capture (sleep 0x22 / health-record 0x24) — multi-packet buffers.
@@ -194,6 +205,9 @@ class SR116Service extends ChangeNotifier {
       _decoder ??= SimpleOpusDecoder(sampleRate: 16000, channels: 1);
       _set(SR116Status.connected, 'Connected to $deviceName');
       await _setClock();
+      try {
+        await _write34(sr116DeviceInfo());
+      } catch (_) {}
       _startAutoSync();
       return true;
     } catch (e) {
@@ -271,6 +285,25 @@ class SR116Service extends ChangeNotifier {
           break;
         case 0x28: // press-and-hold gesture: [01]=down/start, [02]=up/release
           if (p.data.isNotEmpty) onPressHold?.call(p.data[0] == 1);
+          break;
+        case SR116Cmd.deviceInfo: // 0x25 — [u16 fw][6B mac][u16 mfr][u16 model]
+          // Layout from LoraFit p97.parseCommandData (all little-endian):
+          //   fw=u16@0, mac=6B@2, manufacturer_code=u16@8, product_model=u16@10
+          if (p.data.length >= 12) {
+            int u16(int o) => p.data[o] | (p.data[o + 1] << 8);
+            fwVersion = u16(0);
+            deviceMac = p.data
+                .sublist(2, 8)
+                .map((b) => b.toRadixString(16).padLeft(2, '0'))
+                .join(':');
+            manufacturerCode = u16(8);
+            productModel = u16(10);
+            debugPrint('SR116 deviceInfo: fw=$fwVersion mac=$deviceMac '
+                'mfr=0x${manufacturerCode!.toRadixString(16)}($manufacturerCode) '
+                'model=0x${productModel!.toRadixString(16)}($productModel) '
+                '-> projectCode=$projectCode');
+            notifyListeners();
+          }
           break;
         case SR116Cmd.sleepData: // 0x22 — sleep history (multi-packet)
           _sleepBuf.addAll(p.data);

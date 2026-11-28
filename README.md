@@ -1,85 +1,58 @@
-a better userexperience in the Ringularity app
+# Ringularity — SR116 Smart Ring Companion
 
-https://github.com/d4xika/Ringularity
+An unofficial, open-source, **privacy-first** companion app for the **HUADU SR116 "AI Voice Recorder" smart ring** (FCC ID `2BSR6-SR116`).
 
+The stock app (LoraFit) sends your voice recordings and health data to servers in China for transcription. Ringularity does everything **locally on your phone** — recordings are decoded and transcribed on-device with Whisper, and nothing leaves the handset.
 
+> This started as a fork of [SneakyZippy/Colmi_Rxx_flutter_companion](https://github.com/SneakyZippy/colmi_r12_flutter_companion) (Colmi R12 support), which is itself based on the Yawell/Colmi reverse-engineering community. The Colmi R-series code has since been removed; this branch targets the SR116 only. The R13 + SR116 history is preserved in this repo's git log if it's ever needed.
 
-Colmi R12 Smart Ring Companion
+## ✨ Features
 
-An unofficial, open-source alternative for the Colmi R12 and compatible Yawell protocol devices (R02, R10, etc.).
+- **🎙️ On-ring voice recording** — record on the ring (4-tap), sync the Opus clips over BLE, and the app decodes + transcribes them **100% locally** (Whisper `base`). Recordings are cleared from the ring once synced.
+- **🔒 Local-only transcription** — no cloud, no China, no account. Audio never leaves the phone.
+- **❤️ Health monitoring** — on-demand and periodic (5-min) Heart Rate & SpO₂, with R13-style history graphs (min / avg / max / resting + trend charts).
+- **👣 Activity** — steps, distance, calories, and a sleep hypnogram.
+- **⏰ Auto-sync** — on connect, the app sets the ring's clock, pulls new recordings (auto-transcribing them), and syncs HR/SpO₂/sleep history.
+- **🎨 Clean dark UI** — tabbed shell: Record / Health / Activity / Settings.
 
-Official apps are often bloated and privacy-invasive. This companion is built with Flutter to be lean, transparent, and focused on giving you access to your own data.
-✨ Features
+## 📡 The SR116 Ring
 
-    🎯 Targeted Pairing: Filters for R12/R02/Rxx devices so you don't have to scroll through your "smart" thingies.
+| | |
+| :--- | :--- |
+| **Device** | HUADU (Shenzhen Huadu) SR116 "AI Voice Recorder Smart Ring" |
+| **Chipset** | Dialog / Renesas DA14xxx (SUOTA DFU) |
+| **BLE** | GATT service `56ff` (write→`33f3`, notify←`33f4`) = command + audio channel |
+| **Audio** | Opus, 16 kHz mono, 40-byte / 20 ms frames (~16 kbps) |
+| **Framing** | `FE FC | cmd(u16) | totalPkts(u16) | curPkt(u16) | len(u16) | data` (little-endian, magic `0xFCFE`) |
 
-    📊 Live Stats: Real-time monitoring for Heart Rate, SpO2​, HRV, and Stress.
+Full protocol notes live in [`../SR116_README.md`](../SR116_README.md) and [`../SR116_PROTOCOL.md`](../SR116_PROTOCOL.md).
 
-    💾 Data Sync: Pulls historical logs (Sleep, Steps, HR) directly from the ring's flash memory.
+## 🛠️ Tech Stack
 
-    🛠️ Dev Mode: Includes a built-in HEX console to watch raw packets move in real-time—perfect for reverse-engineering.
+- **Framework:** Flutter / Dart
+- **Bluetooth:** `flutter_blue_plus`
+- **State:** `provider`
+- **Audio:** `opus_dart` / `opus_flutter` (decode), `whisper_ggml` (on-device transcription)
+- **Charts:** custom `CustomPainter` (trend charts, hypnogram, score rings)
 
-    📱 Cross-Platform: High-performance UI running on Android and (hopefully) iOS.
+## 🚀 Dev Setup
 
+Prerequisites: Flutter SDK (3.0+) and a physical Android device (BLE + native Opus/Whisper don't run on emulators).
 
-## 📸 App Preview
+```bash
+flutter pub get
+flutter run
+```
 
-| Dashboard | Settings | History |
-| :---: | :---: | :---: |
-| <img src="screenshots/Dashboard.png" width="250" /> | <img src="screenshots/Settings.png" width="250" /> | <img src="screenshots/HistoryHR.png" width="250" /> |
+### ⚠️ Requirements & Permissions
 
+- **Android 12+.** `BLUETOOTH_SCAN` / `BLUETOOTH_CONNECT` in the manifest; Location Services ON for scanning. `RECORD_AUDIO` is declared (for optional phone-mic live mode, currently unused). `minSdk` is forced to 21 for the Opus/Whisper native libs.
+- The SR116 is an **open BLE peripheral** (no bonding/pairing) — anything in range can connect when your phone isn't. Auto-sync-and-clear keeps recordings from lingering on the ring.
 
-🛠️ Tech Stack
+## 🔐 Privacy
 
-    Framework: Flutter / Dart
+This is the whole point: your voice recordings and health data stay on your phone. Transcription runs locally via Whisper. There is no telemetry, no account, and no outbound network call for your personal data.
 
-    Bluetooth: flutter_blue_plus
+## Disclaimer
 
-    State Management: Provider
-
-    Protocol: Custom implementation of the Yawell UART protocol (BlueX chipset).
-
-🚀 Getting Started
-📦 Quick Start (Binary)
-
-Don't want to build from source? Grab the latest build here:
-[Download from pCloud](https://e.pcloud.link/publink/show?code=kZ8P9aZgbt0ntiX9U76pWP4QRJwIbJkGHfX) 
-
-💻 Dev Setup
-
-Prerequisites: Flutter SDK (3.0+) and a physical device (Bluetooth functionality is not available on emulators).
-
-    Clone the repo:
-    Bash
-
-    git clone https://github.com/SneakyZippy/colmi_r12_flutter_companion.git
-    cd colmi_r12_flutter_companion
-
-    Fetch dependencies:
-    Bash
-
-    flutter pub get
-
-    Launch:
-    Bash
-
-    flutter run
-
-⚠️ Requirements & Permissions
-
-    [!IMPORTANT]
-    Android: Requires Android 12+. Ensure BLUETOOTH_SCAN and BLUETOOTH_CONNECT are in your manifest. Location Services must be toggled ON for scanning to work.
-
-    iOS: Ensure Info.plist includes the NSBluetoothAlwaysUsageDescription key.
-
-🤝 Credits
-
-This project stands on the shoulders of giants in the reverse-engineering community:
-
-    tahnok/colmi_r02_client - The blueprint for packet structure.
-
-    CitizenOneX/colmi_r06_fbp - Insights into Dart stream handling.
-
-    Gadgetbridge - The ultimate reference for BLE command sets.
-
-Disclaimer: This is a hobby project and is not affiliated with Colmi or Yawell. Use at your own risk. This is not a medical device.
+Hobby / reverse-engineering project. Not affiliated with HUADU, Shenzhen Huadu, or LoraFit. **Not a medical device.** Use at your own risk.
