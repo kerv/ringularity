@@ -123,6 +123,11 @@ class SR116Store extends ChangeNotifier {
   }
   bool autoTranscribe = true;
   bool autoHr = false;
+  bool backgroundSync = false; // keep syncing via a foreground service
+  void setBackgroundSync(bool v) {
+    backgroundSync = v;
+    save();
+  }
   // Wearer profile the ring uses to compute calories/distance (setUserInfo 0x02).
   int? profileGender; // 0 = female, 1 = male
   int? profileAge; // years
@@ -204,6 +209,7 @@ class SR116Store extends ChangeNotifier {
             .toList();
         autoTranscribe = j['autoTranscribe'] ?? true;
         autoHr = j['autoHr'] ?? false;
+        backgroundSync = j['bgSync'] ?? false;
         profileGender = j['pGender'];
         profileAge = j['pAge'];
         profileHeightCm = j['pHeight'];
@@ -233,6 +239,7 @@ class SR116Store extends ChangeNotifier {
         'sleep': sleep.map((s) => s.toJson()).toList(),
         'autoTranscribe': autoTranscribe,
         'autoHr': autoHr,
+        'bgSync': backgroundSync,
         'pGender': profileGender,
         'pAge': profileAge,
         'pHeight': profileHeightCm,

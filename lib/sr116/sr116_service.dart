@@ -7,6 +7,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:opus_dart/opus_dart.dart';
 import 'package:opus_flutter/opus_flutter.dart' as opus_flutter;
@@ -379,8 +380,22 @@ class SR116Service extends ChangeNotifier {
   /// Keep the ring connected like the R13 (auto-reconnect on drop).
   bool _connecting = false;
 
+  static const _bgChannel = MethodChannel('ringularity/bgsync');
+
+  /// Start/stop the Android foreground service that keeps this process alive in
+  /// the background so the sync loop keeps running with the app backgrounded.
+  Future<void> applyBackgroundSync() async {
+    try {
+      final on = store.backgroundSync && store.isPaired;
+      await _bgChannel.invokeMethod(on ? 'start' : 'stop');
+    } catch (e) {
+      debugPrint('SR116 bgsync channel: $e');
+    }
+  }
+
   void startAutoConnect() {
     _autoConnect = true;
+    applyBackgroundSync();
     _tryAutoConnect();
     // Keep trying: the ring drops BLE when idle and only advertises when awake,
     // so re-attempt periodically (cheap no-op once connected).
@@ -469,6 +484,7 @@ class SR116Service extends ChangeNotifier {
       await dev?.disconnect();
     } catch (_) {}
     store.setPairedRing(null, null);
+    applyBackgroundSync();
     _set(SR116Status.idle, 'Ring forgotten.');
   }
 
@@ -504,6 +520,7 @@ class SR116Service extends ChangeNotifier {
       await dev?.disconnect();
     } catch (_) {}
     store.setPairedRing(null, null);
+    applyBackgroundSync();
     _set(SR116Status.idle, 'Ring reset. Pair it again once it restarts.');
     return true;
   }

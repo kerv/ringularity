@@ -51,3 +51,7 @@ migrate_working_dir/
 # Diagnostics
 app.*.symbols
 app.*.map.jsonandroid/build/
+
+# Reverse-engineering reference (vendor code — never commit)
+lorafit-decompiled/
+*.xapk

@@ -23,5 +23,13 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "ringularity/bgsync")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "start" -> { SyncService.start(this); result.success(true) }
+                    "stop" -> { SyncService.stop(this); result.success(true) }
+                    else -> result.notImplemented()
+                }
+            }
     }
 }

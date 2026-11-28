@@ -1765,6 +1765,21 @@ class _SettingsTab extends StatelessWidget {
                       ? (v) => svc.setAutoHeartRate(v)
                       : null,
                 ),
+                const Divider(color: RC.line, height: 1),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  activeThumbColor: _accent,
+                  title: const Text('Background sync', style: Txt.body),
+                  subtitle: Text(
+                      'Keep syncing with the app closed (shows a notification; '
+                      'uses more battery)',
+                      style: Txt.small),
+                  value: context.watch<SR116Store>().backgroundSync,
+                  onChanged: (v) {
+                    context.read<SR116Store>().setBackgroundSync(v);
+                    svc.applyBackgroundSync();
+                  },
+                ),
               ]),
             ),
             const SectionTitle('Privacy'),
