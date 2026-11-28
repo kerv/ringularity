@@ -197,7 +197,11 @@ class SR116Service extends ChangeNotifier {
   // ---------------------------------------------------------------- connect
   Future<bool> connect() async {
     if (isConnected) return true;
-    _set(SR116Status.scanning, 'Scanning for SR116…');
+    if (!store.isPaired) {
+      _set(SR116Status.idle, 'No ring paired — Settings → Pair a ring.');
+      return false;
+    }
+    _set(SR116Status.scanning, 'Looking for ${store.pairedRingName ?? 'your ring'}…');
     try {
       await FlutterBluePlus.turnOn();
     } catch (_) {}
@@ -214,7 +218,8 @@ class SR116Service extends ChangeNotifier {
         final n = r.advertisementData.advName;
         final isRing = n.toUpperCase().startsWith('SR116') ||
             r.advertisementData.serviceUuids.any((g) => _short(g) == 'fef5');
-        if (isRing) found ??= r;
+        // Only ever connect to the ring we paired with.
+        if (isRing && r.device.remoteId.str == store.pairedRingId) found ??= r;
       }
     });
     await FlutterBluePlus.startScan(timeout: const Duration(seconds: 10));
@@ -227,7 +232,8 @@ class SR116Service extends ChangeNotifier {
     await sub.cancel();
 
     if (found == null) {
-      _set(SR116Status.idle, 'SR116 not found. Wake the ring and retry.');
+      _set(SR116Status.idle,
+          '${store.pairedRingName ?? 'Ring'} not found. Wake it and retry.');
       return false;
     }
 
@@ -311,6 +317,7 @@ class SR116Service extends ChangeNotifier {
       await _setClock();
       try {
         await _write34(sr116DeviceInfo());
+        await _write34(sr116SetAppInfo(store.appId)); // bind ring to this app
         await _write34(sr116QueryDeviceFeature()); // -> caps on cmd 0x37
         await _write34(sr116QueryAudioState()); // -> recording state on cmd 0x2F
         await sendUserProfile(); // so calorie/distance math uses real body data
@@ -359,6 +366,109 @@ class SR116Service extends ChangeNotifier {
   void stopAutoConnect() {
     _autoConnect = false;
     _reconnectTimer?.cancel();
+  }
+
+  // ------------------------------------------------------------- pairing
+  /// Scan for nearby SR116 rings (for the pairing picker), strongest first.
+  Future<List<ScanResult>> scanRings(
+      {Duration timeout = const Duration(seconds: 8)}) async {
+    try {
+      await FlutterBluePlus.turnOn();
+    } catch (_) {}
+    final found = <String, ScanResult>{};
+    final sub = FlutterBluePlus.onScanResults.listen((results) {
+      for (final r in results) {
+        final n = r.advertisementData.advName;
+        final isRing = n.toUpperCase().startsWith('SR116') ||
+            r.advertisementData.serviceUuids.any((g) => _short(g) == 'fef5');
+        if (isRing) found[r.device.remoteId.str] = r;
+      }
+    });
+    await FlutterBluePlus.startScan(timeout: timeout);
+    await Future.delayed(timeout);
+    await FlutterBluePlus.stopScan();
+    await sub.cancel();
+    return found.values.toList()..sort((a, b) => b.rssi.compareTo(a.rssi));
+  }
+
+  /// Pair with [r]: remember it, connect (which binds it via setAppInfo), then
+  /// create an Android bond like LoraFit does. Bond failure is non-fatal.
+  Future<bool> pairWith(ScanResult r) async {
+    if (isConnected) {
+      stopAutoConnect();
+      try {
+        await _device?.disconnect();
+      } catch (_) {}
+    }
+    final name = r.advertisementData.advName.isEmpty
+        ? 'SR116'
+        : r.advertisementData.advName;
+    store.setPairedRing(r.device.remoteId.str, name);
+    if (!await connect()) return false;
+    try {
+      await r.device.createBond();
+    } catch (e) {
+      debugPrint('SR116 createBond: $e');
+    }
+    _autoConnect = true;
+    await blinkLed(3);
+    _set(SR116Status.connected, 'Paired with $name.');
+    return true;
+  }
+
+  /// Unpair: tell the ring (0x43), drop the Android bond, forget it here.
+  Future<void> forgetRing() async {
+    final dev = _device;
+    if (isConnected) {
+      try {
+        await _write34(sr116RequestUnbind());
+      } catch (_) {}
+    }
+    stopAutoConnect();
+    try {
+      await dev?.removeBond();
+    } catch (_) {}
+    try {
+      await dev?.disconnect();
+    } catch (_) {}
+    store.setPairedRing(null, null);
+    _set(SR116Status.idle, 'Ring forgotten.');
+  }
+
+  /// Reboot the ring (0x27 [00]). It reconnects on its own afterwards.
+  Future<void> rebootRing() async {
+    if (_write == null) return;
+    try {
+      await _write34(sr116DeviceOperation(0));
+    } catch (_) {}
+    _set(SR116Status.connected, 'Rebooting ring…');
+  }
+
+  /// Factory reset (0x27 [02]). Syncs everything first so nothing on the ring
+  /// is lost, then wipes the ring, drops the bond and unpairs here — re-pair
+  /// once it restarts.
+  Future<bool> factoryReset() async {
+    if (!isConnected && !await connect()) return false;
+    _set(SR116Status.syncing, 'Saving ring data before reset…');
+    try {
+      await syncAll();
+    } catch (_) {}
+    final dev = _device;
+    _set(SR116Status.syncing, 'Resetting ring…');
+    try {
+      await _write34(sr116DeviceOperation(2));
+    } catch (_) {}
+    await Future.delayed(const Duration(milliseconds: 800));
+    stopAutoConnect();
+    try {
+      await dev?.removeBond();
+    } catch (_) {}
+    try {
+      await dev?.disconnect();
+    } catch (_) {}
+    store.setPairedRing(null, null);
+    _set(SR116Status.idle, 'Ring reset. Pair it again once it restarts.');
+    return true;
   }
 
   void _onDisconnected() {

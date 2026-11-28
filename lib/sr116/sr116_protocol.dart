@@ -145,6 +145,18 @@ Uint8List sr116StopOfflineRecord() =>
 /// Keep-alive the ring expects while recording-storage is enabled.
 Uint8List sr116AppHeartbeat() => sr116BuildPacket(SR116Cmd.appHeartbeat);
 
+/// Pair/bind: register this app with the ring so it knows which app owns it
+/// (same mechanism LoraFit uses). [appId] is a stable 12-byte id.
+Uint8List sr116SetAppInfo(List<int> appId) =>
+    sr116BuildPacket(SR116Cmd.setAppInfo, data: [0, ...appId]);
+
+/// Device operation: 0 = reboot, 1 = shutdown, 2 = factory-reset + reboot.
+Uint8List sr116DeviceOperation(int op) =>
+    sr116BuildPacket(SR116Cmd.deviceOperation, data: [op & 0xff]);
+
+/// Unpair this phone from the ring.
+Uint8List sr116RequestUnbind() => sr116BuildPacket(SR116Cmd.requestUnbind);
+
 /// Set the wearer profile the ring uses to compute calories/distance.
 /// gender: 0=female 1=male; unit: 0=metric; height cm; weight kg; age years.
 Uint8List sr116SetUserInfo({

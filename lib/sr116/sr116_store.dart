@@ -4,6 +4,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
@@ -132,6 +133,33 @@ class SR116Store extends ChangeNotifier {
       profileAge != null &&
       profileHeightCm != null &&
       profileWeightKg != null;
+
+  // Pairing: the one ring this app talks to, and the random 12-byte app id we
+  // bind it with (setAppInfo 0x1A). The id is random — it identifies nothing.
+  String? pairedRingId; // BLE remoteId (MAC on Android)
+  String? pairedRingName;
+  String? _appIdHex;
+  bool get isPaired => pairedRingId != null;
+
+  List<int> get appId {
+    if (_appIdHex == null || _appIdHex!.length != 24) {
+      final r = Random.secure();
+      _appIdHex = List.generate(12, (_) => r.nextInt(256))
+          .map((b) => b.toRadixString(16).padLeft(2, '0'))
+          .join();
+      save();
+    }
+    return [
+      for (var i = 0; i < 24; i += 2)
+        int.parse(_appIdHex!.substring(i, i + 2), radix: 16)
+    ];
+  }
+
+  void setPairedRing(String? id, String? name) {
+    pairedRingId = id;
+    pairedRingName = name;
+    save();
+  }
   bool loaded = false;
   Timer? _saveTimer;
 
@@ -178,6 +206,9 @@ class SR116Store extends ChangeNotifier {
         _stepBaseline = j['stBase'] ?? 0;
         _stepBaselineDay = j['stBaseDay'] ?? '';
         _stepPrevDayLast = j['stPrev'] ?? 0;
+        pairedRingId = j['pairId'];
+        pairedRingName = j['pairName'];
+        _appIdHex = j['appId'];
       }
     } catch (e) {
       debugPrint('SR116Store load failed: $e');
@@ -201,6 +232,9 @@ class SR116Store extends ChangeNotifier {
         'stBase': _stepBaseline,
         'stBaseDay': _stepBaselineDay,
         'stPrev': _stepPrevDayLast,
+        'pairId': pairedRingId,
+        'pairName': pairedRingName,
+        'appId': _appIdHex,
       };
 
   void setProfile(

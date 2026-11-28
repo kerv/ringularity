@@ -700,6 +700,139 @@ class _ReadingRow extends StatelessWidget {
 // ---------------------------------------------------------------- Activity tab
 // Body profile card — age/height/weight/gender the ring uses for calorie &
 // distance math (setUserInfo 0x02). Tap to edit in a bottom sheet.
+// Pairing picker: scan for nearby SR116 rings and pair the one you tap.
+Future<void> _showPairSheet(BuildContext context) async {
+  final svc = context.read<SR116Service>();
+  await showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    builder: (ctx) {
+      var scanning = true;
+      var pairing = false;
+      var results = [];
+      var started = false;
+      return StatefulBuilder(builder: (ctx, setSt) {
+        Future<void> scan() async {
+          setSt(() => scanning = true);
+          final r = await svc.scanRings();
+          if (ctx.mounted) {
+            setSt(() {
+              results = r;
+              scanning = false;
+            });
+          }
+        }
+
+        if (!started) {
+          started = true;
+          scan();
+        }
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(20, 20, 20, 28),
+          child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('Pair a ring', style: Txt.h2),
+                const SizedBox(height: 4),
+                Text('Wake the ring (tap it) and keep it close to the phone.',
+                    style: Txt.small),
+                const SizedBox(height: 16),
+                if (scanning || pairing)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 24),
+                    child: Row(children: [
+                      const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2)),
+                      const SizedBox(width: 12),
+                      Text(pairing ? 'Pairing…' : 'Scanning…', style: Txt.body),
+                    ]),
+                  )
+                else if (results.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 16),
+                    child: Text('No rings found. Tap the ring to wake it, '
+                        'then scan again.', style: Txt.body),
+                  )
+                else
+                  ...results.map((r) {
+                    final id = r.device.remoteId.str as String;
+                    final name = (r.advertisementData.advName as String).isEmpty
+                        ? 'SR116'
+                        : r.advertisementData.advName as String;
+                    return ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.radio_button_checked_rounded,
+                          color: RC.hrv),
+                      title: Text(name, style: Txt.body),
+                      subtitle: Text(
+                          '…${id.length > 5 ? id.substring(id.length - 5) : id}'
+                          '  ·  signal ${r.rssi} dBm',
+                          style: Txt.small),
+                      trailing: const Icon(Icons.chevron_right_rounded,
+                          color: RC.faint),
+                      onTap: () async {
+                        setSt(() => pairing = true);
+                        final ok = await svc.pairWith(r);
+                        if (ctx.mounted) Navigator.pop(ctx);
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                              content: Text(ok
+                                  ? 'Paired with $name'
+                                  : 'Pairing failed — wake the ring and retry')));
+                        }
+                      },
+                    );
+                  }),
+                const SizedBox(height: 12),
+                if (!scanning && !pairing)
+                  OutlinedButton.icon(
+                    onPressed: scan,
+                    icon: const Icon(Icons.refresh_rounded),
+                    label: const Text('Scan again'),
+                  ),
+              ]),
+        );
+      });
+    },
+  );
+}
+
+Future<void> _confirmFactoryReset(BuildContext context) async {
+  final svc = context.read<SR116Service>();
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      backgroundColor: RC.cardHi,
+      title: const Text('Factory reset ring?', style: Txt.h2),
+      content: Text(
+          'The app first syncs everything on the ring (recordings, sleep and '
+          'heart history), then wipes the ring and unpairs it. Pair it again '
+          'once it restarts.',
+          style: Txt.body),
+      actions: [
+        TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel')),
+        TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Reset', style: TextStyle(color: RC.heart))),
+      ],
+    ),
+  );
+  if (ok == true) {
+    final done = await svc.factoryReset();
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(done
+              ? 'Ring reset. Wait a few seconds, then pair it again.'
+              : 'Couldn\'t reach the ring — connect and try again.')));
+    }
+  }
+}
+
 class _ProfileCard extends StatelessWidget {
   const _ProfileCard();
   @override
@@ -1461,6 +1594,7 @@ class _SettingsTab extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final svc = context.watch<SR116Service>();
+    final store = context.watch<SR116Store>();
     return GlowBackground(
       tint: _accent,
       child: SafeArea(
@@ -1472,7 +1606,8 @@ class _SettingsTab extends StatelessWidget {
             const SizedBox(height: 24),
             RCard(
               child: Column(children: [
-                _row('Device', svc.deviceName ?? 'SR116'),
+                _row('Ring',
+                    store.isPaired ? (store.pairedRingName ?? 'SR116') : 'Not paired'),
                 const Divider(color: RC.line, height: 24),
                 _row('Battery',
                     svc.batteryPercent != null ? '${svc.batteryPercent}%' : '–'),
@@ -1524,7 +1659,7 @@ class _SettingsTab extends StatelessWidget {
                 icon: const Icon(Icons.bluetooth_disabled_rounded),
                 label: const Text('Disconnect'),
               )
-            else
+            else if (store.isPaired)
               FilledButton.tonalIcon(
                 style: FilledButton.styleFrom(
                     backgroundColor: _accent.withValues(alpha: 0.15),
@@ -1533,7 +1668,47 @@ class _SettingsTab extends StatelessWidget {
                 onPressed: () => svc.connect(),
                 icon: const Icon(Icons.bluetooth_rounded),
                 label: const Text('Connect'),
+              )
+            else
+              FilledButton.icon(
+                style: FilledButton.styleFrom(
+                    backgroundColor: _accent,
+                    foregroundColor: RC.bg,
+                    minimumSize: const Size.fromHeight(50)),
+                onPressed: () => _showPairSheet(context),
+                icon: const Icon(Icons.add_link_rounded),
+                label: const Text('Pair a ring'),
               ),
+            if (store.isPaired) ...[
+              const SectionTitle('Ring'),
+              RCard(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                child: Column(children: [
+                  ListTile(
+                    leading: const Icon(Icons.restart_alt_rounded, color: RC.muted),
+                    title: const Text('Reboot ring', style: Txt.body),
+                    enabled: svc.isConnected,
+                    onTap: () => svc.rebootRing(),
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.link_off_rounded, color: RC.muted),
+                    title: const Text('Forget ring', style: Txt.body),
+                    subtitle: Text('Unpair; you can pair again any time',
+                        style: Txt.small),
+                    onTap: () => svc.forgetRing(),
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.delete_forever_rounded,
+                        color: RC.heart),
+                    title: Text('Factory reset',
+                        style: Txt.body.copyWith(color: RC.heart)),
+                    subtitle: Text('Saves everything first, then wipes the ring',
+                        style: Txt.small),
+                    onTap: () => _confirmFactoryReset(context),
+                  ),
+                ]),
+              ),
+            ],
             const SectionTitle('Body profile'),
             const _ProfileCard(),
             const SectionTitle('Preferences'),
