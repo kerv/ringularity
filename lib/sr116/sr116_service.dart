@@ -395,10 +395,9 @@ class SR116Service extends ChangeNotifier {
     // Keep trying: the ring drops BLE when idle and only advertises when awake,
     // so re-attempt periodically (cheap no-op once connected).
     _reconnectTimer?.cancel();
-    // Sparse re-attempts: Android downgrades/throttles apps that scan too often,
-    // which silently returns empty scan results. 90s keeps us well under the
-    // limit; the user's Sync/Connect button scans immediately when they want it.
-    _reconnectTimer = Timer.periodic(const Duration(seconds: 90), (_) {
+    // Direct connect-by-id does NOT scan, so frequent retries are fine (no scan
+    // throttle). Retry every 12s until attached.
+    _reconnectTimer = Timer.periodic(const Duration(seconds: 12), (_) {
       _tryAutoConnect();
     });
   }
