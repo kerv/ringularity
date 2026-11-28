@@ -163,6 +163,31 @@ Uint8List sr116DeviceOperation(int op) =>
 /// Unpair this phone from the ring.
 Uint8List sr116RequestUnbind() => sr116BuildPacket(SR116Cmd.requestUnbind);
 
+/// Daily step goal (u32).
+Uint8List sr116SetSportTarget(int steps) => sr116BuildPacket(
+    SR116Cmd.setSportTarget,
+    data: [steps & 0xff, (steps >> 8) & 0xff, (steps >> 16) & 0xff, (steps >> 24) & 0xff]);
+
+/// 24-hour (true) or 12-hour (false) clock.
+Uint8List sr116SetTimeFormat(bool is24h) =>
+    sr116BuildPacket(SR116Cmd.setTimeFormat, data: [is24h ? 0 : 1]);
+
+/// Misc ring settings (0x0D). We only vary wearHand (0=left,1=right) and
+/// brightness; everything else (lift-wrist, DND, reminders) stays neutral since
+/// this ring has no screen/motor. Payload order matches LoraFit's nf7.
+Uint8List sr116SetAuxFunction({int wearHand = 0, int brightness = 100}) =>
+    sr116BuildPacket(SR116Cmd.auxFunction, data: [
+      0, // liftWrist
+      0, // vibration
+      0, 0, // reserved
+      0, // dndMode
+      0, 0, 0, 0, // dnd start/end h:m
+      0, // phoneReminder
+      0, // shortVideoControl
+      wearHand & 0xff,
+      brightness & 0xff,
+    ]);
+
 /// Set the wearer profile the ring uses to compute calories/distance.
 /// gender: 0=female 1=male; unit: 0=metric; height cm; weight kg; age years.
 Uint8List sr116SetUserInfo({

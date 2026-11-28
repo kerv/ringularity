@@ -1501,7 +1501,7 @@ class _ActivityTab extends StatelessWidget {
 
     final nightHr = inNight(store.heartRate);
     final nightSpo2 = inNight(store.spo2);
-    const goal = 8000;
+    final goal = store.stepGoal;
     return GlowBackground(
       tint: RC.activity,
       child: SafeArea(
@@ -1778,6 +1778,71 @@ class _SettingsTab extends StatelessWidget {
                     svc.applyBackgroundSync();
                   },
                 ),
+              ]),
+            ),
+            const SectionTitle('Ring settings'),
+            RCard(
+              child: Column(children: [
+                // Daily step goal
+                Row(children: [
+                  const Expanded(
+                      child: Text('Daily step goal', style: Txt.body)),
+                  IconButton(
+                    icon: const Icon(Icons.remove_circle_outline, color: RC.muted),
+                    onPressed: () =>
+                        svc.setStepGoal((store.stepGoal - 1000).clamp(1000, 100000)),
+                  ),
+                  SizedBox(
+                      width: 56,
+                      child: Text('${store.stepGoal}',
+                          textAlign: TextAlign.center,
+                          style: Txt.body.copyWith(fontWeight: FontWeight.w600))),
+                  IconButton(
+                    icon: const Icon(Icons.add_circle_outline, color: RC.muted),
+                    onPressed: () =>
+                        svc.setStepGoal((store.stepGoal + 1000).clamp(1000, 100000)),
+                  ),
+                ]),
+                const Divider(color: RC.line, height: 20),
+                // Wear hand
+                Row(children: [
+                  const Expanded(
+                      child: Text('Wear hand', style: Txt.body)),
+                  SegmentedButton<int>(
+                    style: ButtonStyle(
+                        visualDensity: VisualDensity.compact,
+                        textStyle: WidgetStatePropertyAll(Txt.small)),
+                    segments: const [
+                      ButtonSegment(value: 0, label: Text('Left')),
+                      ButtonSegment(value: 1, label: Text('Right')),
+                    ],
+                    selected: {store.wearHand},
+                    onSelectionChanged: (s) => svc.setWearHand(s.first),
+                  ),
+                ]),
+                const Divider(color: RC.line, height: 20),
+                // Clock format
+                Row(children: [
+                  const Expanded(
+                      child: Text('Clock format', style: Txt.body)),
+                  SegmentedButton<bool>(
+                    style: ButtonStyle(
+                        visualDensity: VisualDensity.compact,
+                        textStyle: WidgetStatePropertyAll(Txt.small)),
+                    segments: const [
+                      ButtonSegment(value: true, label: Text('24h')),
+                      ButtonSegment(value: false, label: Text('12h')),
+                    ],
+                    selected: {store.is24h},
+                    onSelectionChanged: (s) => svc.setTimeFormat24(s.first),
+                  ),
+                ]),
+                if (!svc.isConnected)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 10),
+                    child: Text('Changes apply next time the ring connects.',
+                        style: Txt.small.copyWith(color: RC.faint)),
+                  ),
               ]),
             ),
             const SectionTitle('Privacy'),

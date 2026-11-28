@@ -128,6 +128,26 @@ class SR116Store extends ChangeNotifier {
     backgroundSync = v;
     save();
   }
+
+  // Ring settings pushed on connect.
+  int stepGoal = 8000;
+  bool is24h = true;
+  int wearHand = 0; // 0 = left, 1 = right
+  int ledBrightness = 100; // 0-100
+  void setStepGoal(int v) {
+    stepGoal = v.clamp(500, 100000);
+    save();
+  }
+
+  void setTimeFormat24(bool v) {
+    is24h = v;
+    save();
+  }
+
+  void setWearHand(int v) {
+    wearHand = v;
+    save();
+  }
   // Wearer profile the ring uses to compute calories/distance (setUserInfo 0x02).
   int? profileGender; // 0 = female, 1 = male
   int? profileAge; // years
@@ -210,6 +230,10 @@ class SR116Store extends ChangeNotifier {
         autoTranscribe = j['autoTranscribe'] ?? true;
         autoHr = j['autoHr'] ?? false;
         backgroundSync = j['bgSync'] ?? false;
+        stepGoal = j['stepGoal'] ?? 8000;
+        is24h = j['is24h'] ?? true;
+        wearHand = j['wearHand'] ?? 0;
+        ledBrightness = j['ledBright'] ?? 100;
         profileGender = j['pGender'];
         profileAge = j['pAge'];
         profileHeightCm = j['pHeight'];
@@ -240,6 +264,10 @@ class SR116Store extends ChangeNotifier {
         'autoTranscribe': autoTranscribe,
         'autoHr': autoHr,
         'bgSync': backgroundSync,
+        'stepGoal': stepGoal,
+        'is24h': is24h,
+        'wearHand': wearHand,
+        'ledBright': ledBrightness,
         'pGender': profileGender,
         'pAge': profileAge,
         'pHeight': profileHeightCm,

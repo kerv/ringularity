@@ -250,6 +250,11 @@ class SR116Service extends ChangeNotifier {
     deviceName = found!.advertisementData.advName;
     _set(SR116Status.connecting, 'Connecting to $deviceName…');
     try {
+      // Clear Android's stale GATT cache first (LoraFit's refreshDeviceCache
+      // trick) — improves reconnect reliability after the ring changes state.
+      try {
+        await dev.clearGattCache();
+      } catch (_) {}
       await dev.connect(timeout: const Duration(seconds: 20), autoConnect: false);
       try {
         await dev.requestMtu(512);
@@ -332,6 +337,7 @@ class SR116Service extends ChangeNotifier {
         await _write34(sr116QueryAudioState()); // -> recording state on cmd 0x2F
         await sendUserProfile(); // so calorie/distance math uses real body data
         if (store.autoHr) await _sendAutoHr(); // apply the stored auto-HR pref
+        await _applyRingSettings(); // step goal, time format, wear-hand
         await _write34(sr116BlinkLed(1)); // visible "connected" confirmation
       } catch (_) {}
       _startAutoSync();
@@ -691,8 +697,33 @@ class SR116Service extends ChangeNotifier {
     }
   }
 
-  Future<void> _write34(List<int> pkt) async {
-    await _write!.write(pkt, withoutResponse: false);
+  // Serialised write queue with retry: commands go out one at a time and each
+  // retries a couple of times on a transient BLE write failure (LoraFit does
+  // the same). Audio arrives via notifications, so serialising writes is cheap.
+  Future<void> _writeChain = Future<void>.value();
+  Future<void> _write34(List<int> pkt) {
+    final r = _writeChain.then((_) => _doWrite(pkt));
+    _writeChain = r.then((_) {}, onError: (_) {});
+    return r;
+  }
+
+  Future<void> _doWrite(List<int> pkt) async {
+    final c = _write;
+    if (c == null) return;
+    for (var attempt = 0;; attempt++) {
+      try {
+        await c
+            .write(pkt, withoutResponse: false)
+            .timeout(const Duration(seconds: 4));
+        return;
+      } catch (e) {
+        if (attempt >= 2) {
+          debugPrint('SR116 write failed after 3 tries: $e');
+          return;
+        }
+        await Future.delayed(const Duration(milliseconds: 180));
+      }
+    }
   }
 
   // ------------------------------------------------------------ pull audio
@@ -861,6 +892,36 @@ class SR116Service extends ChangeNotifier {
       await _write34(sr116BuildPacket(SR116Cmd.setAutoHr,
           data: [0, 0, 23, 59, store.autoHr ? 1 : 0, 5]));
     } catch (_) {}
+  }
+
+  /// Push the stored ring settings (step goal, clock format, wear-hand +
+  /// brightness). Called on connect and whenever one changes while connected.
+  Future<void> _applyRingSettings() async {
+    if (_write == null) return;
+    await _write34(sr116SetSportTarget(store.stepGoal));
+    await _write34(sr116SetTimeFormat(store.is24h));
+    await _write34(sr116SetAuxFunction(
+        wearHand: store.wearHand, brightness: store.ledBrightness));
+  }
+
+  /// Change a ring setting: store it now, apply immediately if connected
+  /// (otherwise it's applied on the next connect).
+  Future<void> setStepGoal(int steps) async {
+    store.setStepGoal(steps);
+    if (isConnected) await _write34(sr116SetSportTarget(store.stepGoal));
+  }
+
+  Future<void> setTimeFormat24(bool is24h) async {
+    store.setTimeFormat24(is24h);
+    if (isConnected) await _write34(sr116SetTimeFormat(is24h));
+  }
+
+  Future<void> setWearHand(int hand) async {
+    store.setWearHand(hand);
+    if (isConnected) {
+      await _write34(sr116SetAuxFunction(
+          wearHand: store.wearHand, brightness: store.ledBrightness));
+    }
   }
 
   // ------------------------------------------------------------ health
