@@ -17,6 +17,7 @@ import 'package:path_provider/path_provider.dart';
 
 import 'sr116_protocol.dart';
 import 'sr116_store.dart';
+import 'sr116_suota.dart';
 import 'sr116_transcriber.dart';
 
 String _short(Guid g) {
@@ -820,6 +821,7 @@ class SR116Service extends ChangeNotifier {
   // the same). Audio arrives via notifications, so serialising writes is cheap.
   Future<void> _writeChain = Future<void>.value();
   Future<void> _write34(List<int> pkt) {
+    if (flashing) return Future.value(); // nothing else talks to the ring
     final r = _writeChain.then((_) => _doWrite(pkt));
     _writeChain = r.then((_) {}, onError: (_) {});
     return r;
@@ -1287,6 +1289,102 @@ class SR116Service extends ChangeNotifier {
       debugPrint('SR116 GATTFP error: $e');
     } finally {
       gattComparing = false;
+      notifyListeners();
+    }
+  }
+
+  // ------------------------------------------------- SUOTA firmware flash
+  bool flashing = false;
+  double flashProgress = 0;
+  String? flashStatus;
+  SuotaImageInfo? flashImage;
+
+  /// Firmware file pushed by adb (same folder the R13 flow used).
+  Future<String> firmwarePath() async {
+    final dir = await getExternalStorageDirectory();
+    return '${dir?.path}/sr116_fw.bin';
+  }
+
+  /// Validate the staged firmware file without touching the ring.
+  Future<SuotaImageInfo?> inspectFirmwareFile() async {
+    try {
+      final b = await SR116Suota.readFile(await firmwarePath());
+      flashImage = validateSuotaImage(b);
+      flashStatus = 'File: v${flashImage!.version}, ${b.length} B, '
+          'CRC32 ${flashImage!.crcOk ? 'OK' : 'BAD'}, '
+          'inner POT ${flashImage!.potOk ? 'OK' : 'missing'}';
+    } catch (e) {
+      flashImage = null;
+      flashStatus = 'Firmware file problem: $e';
+    }
+    notifyListeners();
+    return flashImage;
+  }
+
+  /// Flash the staged file over Dialog SUOTA, following LoraFit's procedure.
+  /// Irreversible on success. Pauses all other ring traffic while running.
+  Future<void> flashFirmware() async {
+    if (flashing) return;
+    final dev = _device;
+    if (dev == null || !isConnected) {
+      flashStatus = 'Connect the ring first.';
+      notifyListeners();
+      return;
+    }
+    final img = await inspectFirmwareFile();
+    if (img == null || !img.crcOk || !img.potOk) {
+      flashStatus = 'Refusing to flash: ${flashStatus ?? 'invalid file'}';
+      notifyListeners();
+      return;
+    }
+    // LoraFit requires >= 50 % battery; read it fresh.
+    try {
+      for (final s in dev.servicesList) {
+        for (final c in s.characteristics) {
+          if (_short(c.uuid) == '2a19') {
+            final v = await c.read();
+            if (v.isNotEmpty) batteryPercent = v[0];
+          }
+        }
+      }
+    } catch (_) {}
+    if ((batteryPercent ?? 0) < 50) {
+      flashStatus = 'Battery ${batteryPercent ?? '?'}% — need at least 50% '
+          '(charge the ring first).';
+      notifyListeners();
+      return;
+    }
+
+    flashing = true;
+    flashProgress = 0;
+    flashStatus = 'Preparing…';
+    _autoSyncTimer?.cancel();
+    _activityPollTimer?.cancel();
+    _heartbeatTimer?.cancel();
+    _set(SR116Status.syncing, 'Flashing firmware — keep the ring close');
+    debugPrint('SR116 FLASH start: v${img.version} battery=$batteryPercent%');
+    try {
+      final file = await SR116Suota.readFile(await firmwarePath());
+      final suota = SR116Suota(dev,
+          log: (m) => debugPrint('SR116 FLASH $m'),
+          onProgress: (f, stage) {
+            flashProgress = f;
+            flashStatus = '$stage (${(f * 100).toStringAsFixed(0)}%)';
+            notifyListeners();
+          });
+      await suota.flash(file);
+      flashStatus = 'Done — ring is rebooting. It should reconnect by itself.';
+      debugPrint('SR116 FLASH success');
+    } catch (e) {
+      flashStatus = 'Flash FAILED: $e';
+      debugPrint('SR116 FLASH failed: $e');
+      // Resume normal operation if the link is still up.
+      if (isConnected || status == SR116Status.syncing) _startAutoSync();
+    } finally {
+      flashing = false;
+      if (status == SR116Status.syncing) {
+        _set(SR116Status.connected, flashStatus);
+      }
       notifyListeners();
     }
   }

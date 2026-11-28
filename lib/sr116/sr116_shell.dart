@@ -1950,6 +1950,71 @@ class _SettingsTab extends StatelessWidget {
                   ),
               ]),
             ),
+            const SectionTitle('Firmware flash (danger zone)'),
+            RCard(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(
+                    'Flashes sr116_fw.bin from the app\'s files folder over SUOTA '
+                    '(LoraFit procedure). There is NO way back to the current '
+                    'firmware. Keep the ring on your finger, close to the phone.',
+                    style: Txt.small),
+                const SizedBox(height: 12),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                      foregroundColor: _accent,
+                      minimumSize: const Size.fromHeight(46)),
+                  onPressed: svc.flashing ? null : () => svc.inspectFirmwareFile(),
+                  icon: const Icon(Icons.fact_check_outlined),
+                  label: const Text('Check firmware file'),
+                ),
+                const SizedBox(height: 10),
+                FilledButton.icon(
+                  style: FilledButton.styleFrom(
+                      backgroundColor: RC.heart.withValues(alpha: 0.18),
+                      foregroundColor: RC.heart,
+                      minimumSize: const Size.fromHeight(46)),
+                  onPressed: svc.flashing || !svc.isConnected
+                      ? null
+                      : () async {
+                          final ok = await showDialog<bool>(
+                            context: context,
+                            builder: (ctx) => AlertDialog(
+                              title: const Text('Flash firmware?'),
+                              content: Text(
+                                  '${svc.flashStatus ?? 'File not checked yet.'}\n\n'
+                                  'This replaces the ring\'s firmware and cannot be '
+                                  'undone. If the new firmware does not boot, the '
+                                  'ring may stop working. Do not close the app '
+                                  'until it finishes (several minutes).'),
+                              actions: [
+                                TextButton(
+                                    onPressed: () => Navigator.pop(ctx, false),
+                                    child: const Text('Cancel')),
+                                TextButton(
+                                    onPressed: () => Navigator.pop(ctx, true),
+                                    child: const Text('Flash',
+                                        style: TextStyle(color: RC.heart))),
+                              ],
+                            ),
+                          );
+                          if (ok == true) svc.flashFirmware();
+                        },
+                  icon: const Icon(Icons.warning_amber_rounded),
+                  label: Text(svc.flashing ? 'Flashing…' : 'Flash firmware…'),
+                ),
+                if (svc.flashing) ...[
+                  const SizedBox(height: 12),
+                  LinearProgressIndicator(
+                      value: svc.flashProgress, color: RC.heart),
+                ],
+                if (svc.flashStatus != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 12),
+                    child: SelectableText(svc.flashStatus!,
+                        style: Txt.small.copyWith(color: RC.text)),
+                  ),
+              ]),
+            ),
             const SectionTitle('Privacy'),
             RCard(
               child: Row(children: [
