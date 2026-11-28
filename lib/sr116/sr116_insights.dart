@@ -8,12 +8,29 @@
 // can be corrected as we confirm more real nights.
 import 'sr116_store.dart';
 
-/// Stage-byte → coarse sleep stage. Provisional mapping, centralised.
+/// Canonical sleep-stage codes (produced by SR116Service._normStage):
+/// 1 deep, 2 light, 3 awake, 4 REM.
 class _StageMap {
-  static const awake = 3;
-  static bool isAwake(int s) => s == awake;
-  static bool isDeep(int s) => s == 0 || s == 1; // deep / "asleep (deep)"
+  static bool isAwake(int s) => s == 3;
+  static bool isDeep(int s) => s == 1;
   static bool isRem(int s) => s == 4;
+  static bool isLight(int s) => s == 2;
+}
+
+/// The most recent sleep session — contiguous segments, where a gap > 3h starts
+/// a new night — with the leading pre-sleep stretch trimmed (the ring logs
+/// evening sedentary time as "light"; drop everything before the first real
+/// stage change so the night starts at sleep onset, not bedtime wear).
+List<SleepSegment> lastNightSegments(List<SleepSegment> all) {
+  if (all.isEmpty) return const [];
+  final segs = [...all]..sort((a, b) => a.start.compareTo(b.start));
+  final night = <SleepSegment>[segs.last];
+  for (var i = segs.length - 2; i >= 0; i--) {
+    if (night.first.start.difference(segs[i].end).inMinutes > 180) break;
+    night.insert(0, segs[i]);
+  }
+  final firstReal = night.indexWhere((s) => !_StageMap.isLight(s.stage));
+  return firstReal > 0 ? night.sublist(firstReal) : night;
 }
 
 /// One scored ring (0–100) with a label and a one-line read.
@@ -162,17 +179,10 @@ class HealthInsights {
     return s[(s.length * 0.1).floor().clamp(0, s.length - 1)];
   }
 
-  /// Pull the most recent night's segments (split nights on >3h gaps).
+  /// Breakdown of the most recent night (see [lastNightSegments]).
   static SleepBreakdown? _lastNight(List<SleepSegment> all) {
-    if (all.isEmpty) return null;
-    final segs = [...all]..sort((a, b) => a.start.compareTo(b.start));
-    // Walk from the end, grouping until a gap > 3h.
-    final night = <SleepSegment>[segs.last];
-    for (var i = segs.length - 2; i >= 0; i--) {
-      final gap = night.first.start.difference(segs[i].end);
-      if (gap.inMinutes > 180) break;
-      night.insert(0, segs[i]);
-    }
+    final night = lastNightSegments(all);
+    if (night.isEmpty) return null;
     var deep = Duration.zero,
         light = Duration.zero,
         rem = Duration.zero,

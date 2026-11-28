@@ -723,16 +723,25 @@ class SR116Service extends ChangeNotifier {
     _parseSleep();
   }
 
-  // Sleep record = 8 bytes: [4B LE ts (sec)][00 00][00][stage@7]. Merge
-  // consecutive same-stage 5-min slots into segments. (Stage read is
-  // PROVISIONAL — this ring appears to only log light/asleep; unverified vs
-  // LoraFit since its parser doesn't decompile.)
+  // Sleep record = 8 bytes: [4B LE ts (sec)][00 00][stage@6][b7]. The stage is
+  // byte 6 (byte 7 is near-constant). Normalise the ring's raw stage to our
+  // canonical codes (1 deep, 2 light, 3 awake, 4 REM). Mapping derived from a
+  // real night (2026-11-28 Regina): 0=light bulk, 1/2=deep (rare), 3=awake
+  // (restless, pre-wake), 4=REM (clusters in the morning — textbook).
+  // PROVISIONAL — refine with more nights.
+  int _normStage(int raw) => switch (raw) {
+        1 || 2 => 1, // deep
+        3 => 3, // awake / restless
+        4 => 4, // REM
+        _ => 2, // light (0 and any other value)
+      };
+
   void _parseSleep() {
     final b = _sleepBuf;
     final recs = <List<int>>[];
     for (var o = 0; o + 8 <= b.length; o += 8) {
       final ts = b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24);
-      recs.add([ts, b[o + 7]]);
+      recs.add([ts, _normStage(b[o + 6])]);
     }
     recs.sort((x, y) => x[0].compareTo(y[0]));
     final segs = <SleepSegment>[];

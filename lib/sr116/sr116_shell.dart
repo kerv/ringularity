@@ -929,6 +929,217 @@ class _SleepBar extends StatelessWidget {
   }
 }
 
+// --- Last-night sleep: stats, summary row, legend, and drill-down page ---
+class _NightStats {
+  _NightStats(List<SleepSegment> night) {
+    for (final s in night) {
+      switch (s.stage) {
+        case 1:
+          deep += s.duration;
+          break;
+        case 4:
+          rem += s.duration;
+          break;
+        case 3:
+          awake += s.duration;
+          break;
+        default:
+          light += s.duration;
+      }
+    }
+    start = night.isEmpty ? null : night.first.start;
+    end = night.isEmpty ? null : night.last.end;
+  }
+  Duration deep = Duration.zero,
+      light = Duration.zero,
+      rem = Duration.zero,
+      awake = Duration.zero;
+  DateTime? start, end;
+  Duration get asleep => deep + light + rem;
+  Duration get inBed => asleep + awake;
+  int get efficiency => inBed.inMinutes == 0
+      ? 0
+      : (asleep.inMinutes / inBed.inMinutes * 100).round();
+}
+
+String _hm2(Duration d) {
+  final h = d.inHours, m = d.inMinutes % 60;
+  return h > 0 ? '${h}h ${m}m' : '${m}m';
+}
+
+String _clock(DateTime? t) => t == null
+    ? '--'
+    : '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+
+class _SleepSummaryLine extends StatelessWidget {
+  const _SleepSummaryLine(this.night);
+  final List<SleepSegment> night;
+  @override
+  Widget build(BuildContext context) {
+    final st = _NightStats(night);
+    return Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+      Text(_hm2(st.asleep), style: Txt.big(RC.sleep, 26)),
+      const SizedBox(width: 10),
+      Expanded(
+        child: Padding(
+          padding: const EdgeInsets.only(bottom: 4),
+          child: Text(
+              'asleep · ${st.efficiency}% efficiency\n'
+              '${_clock(st.start)}–${_clock(st.end)}',
+              style: Txt.small),
+        ),
+      ),
+    ]);
+  }
+}
+
+class _StageLegend extends StatelessWidget {
+  const _StageLegend(this.night);
+  final List<SleepSegment> night;
+  @override
+  Widget build(BuildContext context) {
+    final st = _NightStats(night);
+    final items = [
+      (1, st.deep),
+      (2, st.light),
+      (4, st.rem),
+      (3, st.awake),
+    ];
+    return Wrap(spacing: 14, runSpacing: 6, children: [
+      for (final it in items)
+        Row(mainAxisSize: MainAxisSize.min, children: [
+          Container(
+              width: 10,
+              height: 10,
+              decoration: BoxDecoration(
+                  color: RC.stage(it.$1),
+                  borderRadius: BorderRadius.circular(3))),
+          const SizedBox(width: 5),
+          Text('${RC.stageName(it.$1)} ${_hm2(it.$2)}', style: Txt.small),
+        ]),
+    ]);
+  }
+}
+
+class SleepDetailPage extends StatelessWidget {
+  const SleepDetailPage(this.night, {super.key});
+  final List<SleepSegment> night;
+
+  Widget _stageRow(int stage, Duration d, Duration total) {
+    final pct =
+        total.inMinutes == 0 ? 0 : (d.inMinutes / total.inMinutes * 100).round();
+    return Row(children: [
+      Container(
+          width: 10,
+          height: 10,
+          decoration: BoxDecoration(
+              color: RC.stage(stage), borderRadius: BorderRadius.circular(3))),
+      const SizedBox(width: 12),
+      Expanded(child: Text(RC.stageName(stage), style: Txt.body)),
+      Text('${_hm2(d)}  ·  $pct%', style: Txt.small),
+    ]);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final st = _NightStats(night);
+    return Scaffold(
+      backgroundColor: RC.bg,
+      appBar: AppBar(
+        backgroundColor: RC.bg,
+        foregroundColor: RC.text,
+        elevation: 0,
+        title: const Text('Last night', style: Txt.h2),
+      ),
+      body: GlowBackground(
+        tint: RC.sleep,
+        child: SafeArea(
+          top: false,
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
+            children: [
+              RCard(
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text('Time asleep', style: Txt.small),
+                                  Text(_hm2(st.asleep),
+                                      style: Txt.big(RC.sleep, 32)),
+                                ]),
+                            Column(
+                                crossAxisAlignment: CrossAxisAlignment.end,
+                                children: [
+                                  Text('${_clock(st.start)} – ${_clock(st.end)}',
+                                      style: Txt.body),
+                                  Text('${st.efficiency}% efficiency',
+                                      style: Txt.small),
+                                ]),
+                          ]),
+                      const SizedBox(height: 18),
+                      Hypnogram(night, height: 150),
+                      const SizedBox(height: 10),
+                      _StageLegend(night),
+                    ]),
+              ),
+              const SectionTitle('Stage breakdown'),
+              RCard(
+                child: Column(children: [
+                  _stageRow(1, st.deep, st.inBed),
+                  const Divider(color: RC.line, height: 22),
+                  _stageRow(4, st.rem, st.inBed),
+                  const Divider(color: RC.line, height: 22),
+                  _stageRow(2, st.light, st.inBed),
+                  const Divider(color: RC.line, height: 22),
+                  _stageRow(3, st.awake, st.inBed),
+                ]),
+              ),
+              SectionTitle('Timeline', trailing: Text('${night.length} blocks', style: Txt.small)),
+              RCard(
+                child: Column(children: [
+                  for (final s in night.reversed)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      child: Row(children: [
+                        SizedBox(
+                            width: 52,
+                            child: Text(_clock(s.start), style: Txt.small)),
+                        Container(
+                            width: 8,
+                            height: 8,
+                            decoration: BoxDecoration(
+                                color: RC.stage(s.stage),
+                                shape: BoxShape.circle)),
+                        const SizedBox(width: 10),
+                        Text(RC.stageName(s.stage), style: Txt.body),
+                        const Spacer(),
+                        Text(_hm2(s.duration), style: Txt.small),
+                      ]),
+                    ),
+                ]),
+              ),
+              Padding(
+                padding: const EdgeInsets.only(top: 14, left: 4, right: 4),
+                child: Text(
+                    'Stages are the ring\'s best estimate; this hardware favours '
+                    'light sleep and detects deep sparingly. Pre-sleep wind-down '
+                    'is trimmed so the night starts at sleep onset.',
+                    style: Txt.small.copyWith(color: RC.faint)),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _ActivityTab extends StatelessWidget {
   const _ActivityTab();
   @override
@@ -937,6 +1148,7 @@ class _ActivityTab extends StatelessWidget {
     final store = context.watch<SR116Store>();
     final busy = svc.status == SR116Status.measuring;
     final a = store.activity;
+    final night = lastNightSegments(store.sleep);
     const goal = 8000;
     return GlowBackground(
       tint: RC.activity,
@@ -996,37 +1208,30 @@ class _ActivityTab extends StatelessWidget {
               label: const Text('Refresh activity'),
             ),
             const _StatusLine(),
-            const SectionTitle('Last night'),
+            SectionTitle('Last night',
+                trailing: night.isEmpty
+                    ? null
+                    : Text('Tap for details',
+                        style: Txt.small.copyWith(color: RC.sleep))),
             RCard(
-              child: store.sleep.isEmpty
+              onTap: night.isEmpty
+                  ? null
+                  : () => Navigator.of(context).push(MaterialPageRoute(
+                      builder: (_) => SleepDetailPage(night))),
+              child: night.isEmpty
                   ? SizedBox(
                       height: 90,
                       child: Center(
-                          child: Text(
-                              'Wear the ring overnight to see sleep.',
+                          child: Text('Wear the ring overnight to see sleep.',
                               style: Txt.small)))
                   : Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Hypnogram(store.sleep, height: 120),
+                        _SleepSummaryLine(night),
+                        const SizedBox(height: 14),
+                        Hypnogram(night, height: 120),
                         const SizedBox(height: 8),
-                        Row(children: [
-                          for (final s in const [1, 2, 4, 3])
-                            Padding(
-                              padding: const EdgeInsets.only(right: 14),
-                              child: Row(children: [
-                                Container(
-                                    width: 10,
-                                    height: 10,
-                                    decoration: BoxDecoration(
-                                        color: RC.stage(s),
-                                        borderRadius:
-                                            BorderRadius.circular(3))),
-                                const SizedBox(width: 5),
-                                Text(RC.stageName(s), style: Txt.small),
-                              ]),
-                            ),
-                        ]),
+                        _StageLegend(night),
                       ],
                     ),
             ),
