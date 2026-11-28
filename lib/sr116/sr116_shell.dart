@@ -10,6 +10,7 @@ import 'package:provider/provider.dart';
 import 'sr116_theme.dart';
 import 'sr116_service.dart';
 import 'sr116_store.dart';
+import 'sr116_hermes.dart';
 import 'sr116_insights.dart';
 import 'sr116_transcriber.dart';
 
@@ -39,6 +40,7 @@ class _SR116ShellState extends State<SR116Shell> with WidgetsBindingObserver {
         await Future.delayed(const Duration(milliseconds: 100));
       }
       svc.applyBackgroundSync();
+      svc.refreshHermesPairing();
     });
   }
 
@@ -1812,48 +1814,123 @@ class _SettingsTab extends StatelessWidget {
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   activeThumbColor: _accent,
-                  title: const Text('Ask Gemini on push-to-talk (experimental)',
+                  title: const Text('Send push-to-talk to Hermes',
                       style: Txt.body),
                   subtitle: Text(
-                      'Short ring clips (≤30 s, last 15 min) are sent to Google '
-                      'Gemini with your API key; the reply is spoken. Audio '
-                      'leaves the phone only while this is on.',
+                      'Short ring clips (≤30 s, last 15 min) go to your Hermes '
+                      'server over the signed Kerv voice bridge; the reply is '
+                      'shown and spoken.',
                       style: Txt.small),
-                  value: context.watch<SR116Store>().geminiEnabled,
+                  value: context.watch<SR116Store>().hermesEnabled,
                   onChanged: (v) {
-                    context.read<SR116Store>().setGemini(enabled: v);
+                    context.read<SR116Store>().setHermesEnabled(v);
                     svc.applyBackgroundSync();
                   },
                 ),
                 ListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: const Text('Gemini API key', style: Txt.body),
+                  title: Text(
+                      svc.hermesEnrolled == true
+                          ? 'Paired with Hermes'
+                          : 'Pair with Hermes',
+                      style: Txt.body),
                   subtitle: Text(
-                      context.watch<SR116Store>().geminiKey.isEmpty
-                          ? 'Not set — get one free at aistudio.google.com'
-                          : 'Set (…${context.watch<SR116Store>().geminiKey.length > 4 ? context.watch<SR116Store>().geminiKey.substring(context.watch<SR116Store>().geminiKey.length - 4) : ''})',
+                      svc.hermesEnrolled == true
+                          ? 'Device: kevin-phone (key in Android Keystore)'
+                          : 'One-time: enter the enrollment secret',
                       style: Txt.small),
-                  trailing: const Icon(Icons.edit_outlined, color: RC.faint),
-                  onTap: () => _editText(context, 'Gemini API key',
-                      context.read<SR116Store>().geminiKey,
-                      (v) => context.read<SR116Store>().setGemini(key: v),
-                      obscure: true),
+                  trailing: svc.hermesEnrolled == true
+                      ? TextButton(
+                          onPressed: svc.hermesBusy
+                              ? null
+                              : () async {
+                                  final ok = await showDialog<bool>(
+                                    context: context,
+                                    builder: (ctx) => AlertDialog(
+                                      title: const Text('Unpair Hermes?'),
+                                      content: const Text(
+                                          'Deletes this phone\'s device key. You '
+                                          'will need the enrollment secret to pair '
+                                          'again.'),
+                                      actions: [
+                                        TextButton(
+                                            onPressed: () =>
+                                                Navigator.pop(ctx, false),
+                                            child: const Text('Cancel')),
+                                        TextButton(
+                                            onPressed: () =>
+                                                Navigator.pop(ctx, true),
+                                            child: const Text('Unpair')),
+                                      ],
+                                    ),
+                                  );
+                                  if (ok == true) svc.unpairHermes();
+                                },
+                          child: const Text('Unpair'))
+                      : const Icon(Icons.link_rounded, color: RC.faint),
+                  onTap: svc.hermesEnrolled == true
+                      ? null
+                      : () => _pairHermesDialog(context, svc),
                 ),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Gemini model', style: Txt.body),
-                  subtitle: Text(context.watch<SR116Store>().geminiModel,
-                      style: Txt.small),
-                  trailing: const Icon(Icons.edit_outlined, color: RC.faint),
-                  onTap: () => _editText(context, 'Gemini model',
-                      context.read<SR116Store>().geminiModel,
-                      (v) => context.read<SR116Store>().setGemini(model: v)),
-                ),
-                if (svc.geminiStatus != null)
+                if (svc.hermesStage != HermesStage.idle)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Row(children: [
+                      if (svc.hermesBusy)
+                        const Padding(
+                          padding: EdgeInsets.only(right: 10),
+                          child: SizedBox(
+                              width: 14,
+                              height: 14,
+                              child: CircularProgressIndicator(
+                                  strokeWidth: 2, color: _accent)),
+                        ),
+                      Text(hermesStageLabel(svc.hermesStage),
+                          style: Txt.small.copyWith(
+                              color: svc.hermesStage == HermesStage.failed
+                                  ? RC.heart
+                                  : RC.text)),
+                    ]),
+                  ),
+                if (svc.hermesError != null)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Text(svc.hermesError!,
+                        style: Txt.small.copyWith(color: RC.heart)),
+                  ),
+                if (svc.hermesTranscript != null || svc.hermesResponse != null)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 12),
-                    child: SelectableText(svc.geminiStatus!,
+                    child: SelectableText(
+                        'You: ${svc.hermesTranscript ?? ''}\n'
+                        'Hermes: ${svc.hermesResponse ?? ''}',
                         style: Txt.small.copyWith(color: RC.text)),
+                  ),
+                if (svc.hermesEnrolled == true)
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      onPressed: svc.hermesBusy
+                          ? null
+                          : () async {
+                              final r = await svc.hermesSelfTest();
+                              if (!context.mounted) return;
+                              showDialog<void>(
+                                context: context,
+                                builder: (ctx) => AlertDialog(
+                                  title: const Text('Security self-test'),
+                                  content: Text(r),
+                                  actions: [
+                                    TextButton(
+                                        onPressed: () => Navigator.pop(ctx),
+                                        child: const Text('OK')),
+                                  ],
+                                ),
+                              );
+                            },
+                      icon: const Icon(Icons.verified_user_outlined, size: 18),
+                      label: const Text('Run security self-test'),
+                    ),
                   ),
               ]),
             ),
@@ -2115,28 +2192,36 @@ class _SettingsTab extends StatelessWidget {
 String _2(int n) => n.toString().padLeft(2, '0');
 
 
-Future<void> _editText(BuildContext context, String title, String initial,
-    void Function(String) onSave,
-    {bool obscure = false}) async {
-  final c = TextEditingController(text: initial);
-  final v = await showDialog<String>(
+/// One-time Hermes pairing: the enrollment secret is typed in, sent once,
+/// and the text field/controller are cleared and disposed immediately.
+Future<void> _pairHermesDialog(BuildContext context, SR116Service svc) async {
+  final c = TextEditingController();
+  final secret = await showDialog<String>(
     context: context,
+    barrierDismissible: false,
     builder: (ctx) => AlertDialog(
-      title: Text(title),
+      title: const Text('Pair with Hermes'),
       content: TextField(
         controller: c,
-        obscureText: obscure,
+        obscureText: true,
         autocorrect: false,
         enableSuggestions: false,
+        keyboardType: TextInputType.visiblePassword,
+        decoration: const InputDecoration(labelText: 'Enrollment secret'),
       ),
       actions: [
         TextButton(
             onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
         TextButton(
             onPressed: () => Navigator.pop(ctx, c.text),
-            child: const Text('Save')),
+            child: const Text('Pair')),
       ],
     ),
   );
-  if (v != null) onSave(v);
+  c.clear();
+  c.dispose();
+  if (secret == null || secret.isEmpty) return;
+  final msg = await svc.pairHermes(secret);
+  if (!context.mounted) return;
+  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
 }

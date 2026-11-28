@@ -18,7 +18,7 @@ import 'package:path_provider/path_provider.dart';
 import 'sr116_protocol.dart';
 import 'sr116_store.dart';
 import 'sr116_suota.dart';
-import 'sr116_gemini.dart';
+import 'sr116_hermes.dart';
 import 'sr116_transcriber.dart';
 
 String _short(Guid g) {
@@ -170,7 +170,7 @@ class SR116Service extends ChangeNotifier {
       _parser.reset();
       _set(SR116Status.syncing, '● Recording (holding)…');
       if (ringMicPtt) {
-        SR116Gemini.instance.stopSpeaking();
+        HermesBridge.instance.stopSpeaking();
         debugPrint('SR116 LONGMIC DOWN (selection [01 01] already sent)');
       } else {
         debugPrint('SR116 PTT DOWN -> controlAudioMode(1)');
@@ -210,7 +210,7 @@ class SR116Service extends ChangeNotifier {
         await blinkLed(2);
         _set(SR116Status.connected,
             'Saved push-to-talk clip (${(frames.length * 0.02).toStringAsFixed(1)}s).');
-        _askGemini(rec, live: true);
+        _askHermes(rec, live: true);
       } else {
         _set(SR116Status.connected, 'Push-to-talk: no live audio received.');
       }
@@ -401,7 +401,7 @@ class SR116Service extends ChangeNotifier {
       } catch (_) {}
       _startAutoSync();
       // Settings are certainly loaded by now: (re)apply the foreground service
-      // (background sync / Ask Gemini). The startup call can run before the
+      // (background sync / Hermes voice). The startup call can run before the
       // store has loaded and wrongly stop it.
       applyBackgroundSync();
       return true;
@@ -463,10 +463,10 @@ class SR116Service extends ChangeNotifier {
   /// the background so the sync loop keeps running with the app backgrounded.
   Future<void> applyBackgroundSync() async {
     try {
-      // Ask Gemini also needs the foreground service: Android blocks network
+      // Hermes voice also needs the foreground service: Android blocks network
       // for backgrounded apps (blocked=APP_BACKGROUND kills the sockets), and a
       // foreground service keeps the process "not in background".
-      final on = (store.backgroundSync || store.geminiEnabled) && store.isPaired;
+      final on = (store.backgroundSync || store.hermesEnabled) && store.isPaired;
       await _bgChannel.invokeMethod(on ? 'start' : 'stop');
     } catch (e) {
       debugPrint('SR116 bgsync channel: $e');
@@ -950,7 +950,7 @@ class SR116Service extends ChangeNotifier {
       prevSig = sig;
 
       last = await _decodeAndSave(frames, _parser.firstAudioTimestamp);
-      _askGemini(last, live: false);
+      _askHermes(last, live: false);
       saved++;
 
       if (fileCount != null && fileCount > 0) {
@@ -1332,43 +1332,101 @@ class SR116Service extends ChangeNotifier {
     }
   }
 
-  // ------------------------------------------- experimental Ask Gemini
-  static const int geminiMaxClipSec = 30; // longer = a note/meeting, not a question
-  static const Duration geminiMaxAge = Duration(minutes: 15);
-  Future<void> _geminiQueue = Future.value();
-  String? geminiStatus;
+  // ------------------------------------------- Hermes voice (Kerv bridge)
+  static const int hermesMaxClipSec = 30; // longer = a note/meeting, not a request
+  static const Duration hermesMaxAge = Duration(minutes: 15);
+  HermesStage hermesStage = HermesStage.idle;
+  bool get hermesBusy =>
+      hermesStage == HermesStage.uploading ||
+      hermesStage == HermesStage.transcribing ||
+      hermesStage == HermesStage.thinking;
+  bool? hermesEnrolled;
+  String? hermesTranscript; // most recent
+  String? hermesResponse; // most recent
+  String? hermesError;
 
-  /// Send a short, recent ring clip to Gemini and speak the reply. Live
-  /// push-to-talk clips and clips that arrive by sync (incl. background sync)
-  /// both qualify; long recordings and stale clips are skipped.
-  void _askGemini(SR116Recording rec, {required bool live}) {
-    if (!store.geminiEnabled || store.geminiKey.isEmpty) return;
-    if (rec.durationSec > geminiMaxClipSec || rec.durationSec < 0.6) return;
-    if (!live && DateTime.now().difference(rec.recordedAt) > geminiMaxAge) {
-      debugPrint('SR116 GEMINI skip stale clip ${rec.id}');
+  Future<void> refreshHermesPairing() async {
+    try {
+      hermesEnrolled = await HermesBridge.instance.isEnrolled();
+    } catch (_) {
+      hermesEnrolled = false;
+    }
+    notifyListeners();
+  }
+
+  /// One-time pairing with the manually entered enrollment secret. Returns a
+  /// user-facing message. The secret is passed straight through, never stored.
+  Future<String> pairHermes(String secret) async {
+    try {
+      final r = await HermesBridge.instance.enroll(secret);
+      await refreshHermesPairing();
+      return r == 'already_enrolled'
+          ? 'This device is already paired with Hermes.'
+          : 'Paired with Hermes.';
+    } on PlatformException catch (e) {
+      await refreshHermesPairing();
+      return e.message ?? 'Pairing failed.';
+    }
+  }
+
+  Future<void> unpairHermes() async {
+    try {
+      await HermesBridge.instance.resetPairing();
+    } catch (_) {}
+    await refreshHermesPairing();
+  }
+
+  Future<String> hermesSelfTest() async {
+    try {
+      return await HermesBridge.instance.selfTest();
+    } on PlatformException catch (e) {
+      return e.message ?? 'Self-test failed.';
+    }
+  }
+
+  /// Send a short, recent ring clip to Hermes and show/speak the reply. Live
+  /// push-to-talk clips and clips that arrive by sync both qualify; long or
+  /// stale clips are skipped. Only one request runs at a time (no duplicate
+  /// submission while one is uploading/processing).
+  void _askHermes(SR116Recording rec, {required bool live}) {
+    if (!store.hermesEnabled || hermesEnrolled != true) return;
+    if (rec.durationSec > hermesMaxClipSec || rec.durationSec < 0.6) return;
+    if (!live && DateTime.now().difference(rec.recordedAt) > hermesMaxAge) {
+      debugPrint('SR116 HERMES skip stale clip');
       return;
     }
-    _geminiQueue = _geminiQueue.then((_) async {
+    if (hermesBusy) {
+      debugPrint('SR116 HERMES busy — clip not sent');
+      return;
+    }
+    () async {
+      hermesError = null;
       try {
-        geminiStatus = 'Asking Gemini…';
-        _set(status == SR116Status.idle ? SR116Status.idle : SR116Status.connected,
-            'Asking Gemini…');
-        final wav = Uint8List.fromList(await File(rec.wavPath).readAsBytes());
-        final ex = await SR116Gemini.instance.ask(wav,
-            apiKey: store.geminiKey,
-            model: store.geminiModel,
-            recordedAt: rec.recordedAt);
-        debugPrint('SR116 GEMINI heard="${ex.heard}" reply="${ex.reply}"');
-        geminiStatus = 'You: ${ex.heard}\nGemini: ${ex.reply}';
-        await SR116Gemini.instance.speak(ex.reply);
-        _set(status == SR116Status.idle ? SR116Status.idle : SR116Status.connected,
-            'Gemini: ${ex.reply}');
+        final r = await HermesBridge.instance.ask(rec.wavPath, onStage: (st) {
+          hermesStage = st;
+          notifyListeners();
+        });
+        hermesTranscript = r.transcript;
+        hermesResponse = r.response;
+        hermesStage = HermesStage.complete;
+        debugPrint('SR116 HERMES complete');
+        notifyListeners();
+        if (r.response.isNotEmpty) await HermesBridge.instance.speak(r.response);
+      } on PlatformException catch (e) {
+        hermesStage = HermesStage.failed;
+        hermesError = e.message ?? 'Request failed.';
+        if (e.code == 'auth' || e.code == 'key_invalid') {
+          await refreshHermesPairing();
+        }
+        debugPrint('SR116 HERMES failed (${e.code})');
+        notifyListeners();
       } catch (e) {
-        geminiStatus = 'Gemini error: $e';
-        debugPrint('SR116 GEMINI error: $e');
+        hermesStage = HermesStage.failed;
+        hermesError = 'Request failed.';
+        debugPrint('SR116 HERMES failed');
         notifyListeners();
       }
-    });
+    }();
   }
 
   // ------------------------------------------------- SUOTA firmware flash

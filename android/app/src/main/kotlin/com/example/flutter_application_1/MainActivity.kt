@@ -40,7 +40,35 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        // Android built-in text-to-speech (Gemini replies spoken on the phone).
+        // Kerv voice bridge to Hermes (Keystore-signed requests; all work runs on
+        // VoiceBridgeClient's background thread, results posted to main).
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "ringularity/voice")
+            .setMethodCallHandler { call, result ->
+                val ctx = applicationContext
+                fun <T> reply(work: () -> T) = VoiceBridgeClient.runAsync(work) { r, e ->
+                    if (e != null) result.error(e.code, e.message, null) else result.success(r)
+                }
+                when (call.method) {
+                    "isEnrolled" -> reply { VoiceBridgeClient.isEnrolled(ctx) }
+                    "enroll" -> {
+                        val secret = (call.argument<String>("secret") ?: "").toCharArray()
+                        reply { VoiceBridgeClient.enroll(ctx, secret) }
+                    }
+                    "reset" -> reply { VoiceBridgeClient.resetPairing(ctx); true }
+                    "submit" -> {
+                        val path = call.argument<String>("path") ?: ""
+                        val mime = call.argument<String>("mime") ?: "audio/wav"
+                        reply { VoiceBridgeClient.submit(ctx, path, mime) }
+                    }
+                    "poll" -> {
+                        val id = call.argument<String>("id") ?: ""
+                        reply { VoiceBridgeClient.poll(ctx, id) }
+                    }
+                    "selfTest" -> reply { VoiceBridgeClient.selfTest(ctx) }
+                    else -> result.notImplemented()
+                }
+            }
+        // Android built-in text-to-speech (Hermes replies spoken on the phone).
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "ringularity/tts")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
