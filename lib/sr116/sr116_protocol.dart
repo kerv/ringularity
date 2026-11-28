@@ -18,6 +18,10 @@ class SR116Uuids {
   static const String writeChar = '33f3'; // Write / WriteWithoutResponse
   static const String notifyChar = '33f4'; // Notify (responses + audio)
   static const String suotaService = 'fef5'; // Dialog SUOTA (DFU)
+  // SUOTA_VERSION characteristic: its value identifies the SmartBond generation
+  // (-> chip family / image-header format). See SR116_FIRMWARE.md §3-4.
+  static const String suotaVersionChar =
+      '64b4e8b5-0de5-401b-a21d-acc8db3b913a';
   static const String secondaryService = 'ff12'; // ff14 notify / ff15 (unused for audio)
   static const String deviceNamePrefix = 'SR116';
 }

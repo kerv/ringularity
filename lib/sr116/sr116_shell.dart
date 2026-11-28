@@ -819,6 +819,19 @@ class _SettingsTab extends StatelessWidget {
                     svc.batteryPercent != null ? '${svc.batteryPercent}%' : '–'),
                 const Divider(color: RC.line, height: 24),
                 _row('Status', svc.isConnected ? 'Connected' : 'Disconnected'),
+                if (svc.fwVersion != null) ...[
+                  const Divider(color: RC.line, height: 24),
+                  _row('Firmware', 'v${svc.fwVersion}'),
+                ],
+                if (svc.productModel != null) ...[
+                  const Divider(color: RC.line, height: 24),
+                  _row('Model',
+                      '0x${svc.productModel!.toRadixString(16).toUpperCase()}'),
+                ],
+                if (svc.suotaVersion != null) ...[
+                  const Divider(color: RC.line, height: 24),
+                  _row('SUOTA', 'v${svc.suotaVersion}'),
+                ],
               ]),
             ),
             const SizedBox(height: 14),

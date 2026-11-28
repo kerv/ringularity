@@ -88,6 +88,10 @@ class SR116Service extends ChangeNotifier {
       ? '$productModel-$manufacturerCode'
       : null;
 
+  // SUOTA (Dialog DFU) version byte read from service fef5 — identifies the
+  // SmartBond chip generation. See SR116_FIRMWARE.md.
+  int? suotaVersion;
+
   // transfer/measure coordination
   DateTime _lastAudioAt = DateTime.fromMillisecondsSinceEpoch(0);
   // history capture (sleep 0x22 / health-record 0x24) — multi-packet buffers.
@@ -186,6 +190,24 @@ class SR116Service extends ChangeNotifier {
                 final v = await c.read();
                 if (v.isNotEmpty) batteryPercent = v[0];
               } catch (_) {}
+            }
+          }
+        }
+        // Dialog SUOTA service: read SUOTA_VERSION once to identify the chip
+        // generation (firmware-mod recon). Read-only, harmless.
+        if (_short(s.uuid) == SR116Uuids.suotaService) {
+          for (final c in s.characteristics) {
+            if (_short(c.uuid) == SR116Uuids.suotaVersionChar) {
+              try {
+                final v = await c.read();
+                if (v.isNotEmpty) {
+                  suotaVersion = v[0];
+                  debugPrint('SR116 SUOTA_VERSION=$suotaVersion '
+                      '(raw=[${v.map((b) => b.toRadixString(16).padLeft(2, '0')).join(' ')}])');
+                }
+              } catch (e) {
+                debugPrint('SR116 SUOTA_VERSION read failed: $e');
+              }
             }
           }
         }
