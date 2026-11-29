@@ -442,13 +442,17 @@ class SR116Service extends ChangeNotifier {
         syncRecordings();
       }
     });
-    // App heartbeat (0x3E) every 2 s — LoraFit parity (c97.T = 2000 ms).
-    // The ring arms a 5 s heartbeat watchdog after the first 0x3E (V132
-    // 0x1000a5c8: elapsed >= 0x1388 -> "ble heartbeat timeout") which cancels
-    // audio uploads; at our old 25 s interval long offline pulls died ~35 s in.
+    // App heartbeat (0x3E). Stock firmware arms a 5 s watchdog after the
+    // first 0x3E (V132 0x1000a5c8 -> "ble heartbeat timeout") which cancels
+    // audio uploads, so it needs a ping every 2 s (LoraFit does the same).
+    // Our V135+ firmware waits 60 s, so one ping every 20 s is enough and
+    // the radio stays quiet in between.
     _heartbeatTimer?.cancel();
+    var beat = 0;
     _heartbeatTimer = Timer.periodic(const Duration(seconds: 2), (_) async {
       if (_write == null) return;
+      final relaxed = (store.devFw ?? fwVersion ?? 0) >= 135;
+      if (relaxed && beat++ % 10 != 0) return;
       try {
         await _write34(sr116AppHeartbeat());
       } catch (_) {}
@@ -1683,6 +1687,65 @@ class SR116Service extends ChangeNotifier {
       await Future.delayed(const Duration(milliseconds: 600));
     }
     historyProbing = false;
+    notifyListeners();
+  }
+
+  bool sensorProbing = false;
+  String? sensorProbeResult;
+
+  /// Asks the ring for skin temperature (cmd 0x14) and the BP/BS/HRV
+  /// measurement modes (cmd 0x0F), as the vendor protocol class defines them,
+  /// and reports everything that comes back besides the plain echo. Ring must
+  /// be on a finger. Read-only apart from starting/stopping a measurement.
+  Future<void> probeSensors() async {
+    if (!isConnected || _write == null || sensorProbing || historyProbing) {
+      sensorProbeResult = 'Connect the ring first.';
+      notifyListeners();
+      return;
+    }
+    sensorProbing = true;
+    sensorProbeResult = 'Starting…';
+    notifyListeners();
+    String hx(List<int> d) =>
+        d.map((b) => b.toRadixString(16).padLeft(2, '0')).join(' ');
+    final probes = <(String, int, List<int>, List<int>)>[
+      ('temperature', 0x14, [1], [0]),
+      ('0x0f mode 1', 0x0F, [1, 1], [1, 0]),
+      ('0x0f mode 2', 0x0F, [2, 1], [2, 0]),
+      ('0x0f mode 3', 0x0F, [3, 1], [3, 0]),
+    ];
+    final lines = <String>[];
+    for (final (name, cmd, on, off) in probes) {
+      _probePkts.clear();
+      _probeActive = true;
+      sensorProbeResult = [...lines, '$name: measuring (25 s)…'].join('\n');
+      notifyListeners();
+      await _write34(sr116BuildPacket(cmd, data: on));
+      await Future.delayed(const Duration(seconds: 25));
+      await _write34(sr116BuildPacket(cmd, data: off));
+      await Future.delayed(const Duration(milliseconds: 1500));
+      _probeActive = false;
+      // Drop the ring's echo of our own two commands; keep the rest.
+      final seen = <String, int>{};
+      for (final p in _probePkts) {
+        final echo = p.cmd == cmd &&
+            (hx(p.data) == hx(on) || hx(p.data) == hx(off));
+        if (echo) continue;
+        final k = '0x${p.cmd.toRadixString(16)} [${hx(p.data.take(20).toList())}]';
+        seen[k] = (seen[k] ?? 0) + 1;
+      }
+      if (seen.isEmpty) {
+        lines.add('$name: echo only (${_probePkts.length} pkts)');
+      } else {
+        lines.add('$name:');
+        seen.entries.take(12).forEach(
+            (e) => lines.add('  ${e.key}${e.value > 1 ? ' x${e.value}' : ''}'));
+      }
+      debugPrint('SR116 SENSORPROBE $name -> ${seen.isEmpty ? 'echo only' : seen}');
+      sensorProbeResult = lines.join('\n');
+      notifyListeners();
+    }
+    sensorProbing = false;
     notifyListeners();
   }
 

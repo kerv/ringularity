@@ -2216,6 +2216,32 @@ class _SettingsTab extends StatelessWidget {
                         style: Txt.small.copyWith(
                             color: RC.text, fontFamily: 'monospace')),
                   ),
+                const SizedBox(height: 10),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                      foregroundColor: _accent,
+                      minimumSize: const Size.fromHeight(46)),
+                  onPressed: svc.sensorProbing || svc.historyProbing
+                      ? null
+                      : () => svc.probeSensors(),
+                  icon: svc.sensorProbing
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(
+                              strokeWidth: 2, color: _accent))
+                      : const Icon(Icons.thermostat_rounded),
+                  label: Text(svc.sensorProbing
+                      ? 'Probing sensors (~2 min)…'
+                      : 'Probe temperature & HRV (wear the ring)'),
+                ),
+                if (svc.sensorProbeResult != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 12),
+                    child: SelectableText(svc.sensorProbeResult!,
+                        style: Txt.small.copyWith(
+                            color: RC.text, fontFamily: 'monospace')),
+                  ),
               ]),
                 if (svc.hermesEnrolled == true)
                   Align(
@@ -2662,7 +2688,7 @@ class _GestureCard extends StatelessWidget {
             row(Icons.looks_two_outlined, '2 taps',
                 scroll ? 'Previous video / scroll up' : 'Off (Tap to scroll)'),
             row(Icons.looks_4_outlined, '4 taps',
-                'Start or stop a recording on the ring (up to 30 min)'),
+                'Start or stop a recording on the ring'),
             const Divider(color: RC.line, height: 12),
             const SizedBox(height: 8),
             row(Icons.circle, 'Green', 'Recording on the ring',
