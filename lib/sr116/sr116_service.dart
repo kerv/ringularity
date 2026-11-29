@@ -319,7 +319,10 @@ class SR116Service extends ChangeNotifier {
             if (_short(c.uuid) == '2a19') {
               try {
                 final v = await c.read();
-                if (v.isNotEmpty) batteryPercent = v[0];
+                if (v.isNotEmpty) {
+                  batteryPercent = v[0];
+                  store.addBatteryReading(v[0]);
+                }
               } catch (_) {}
             }
           }
@@ -455,6 +458,34 @@ class SR116Service extends ChangeNotifier {
     _activityPollTimer = Timer.periodic(const Duration(seconds: 45), (_) {
       if (status == SR116Status.connected) refreshActivity(quiet: true);
     });
+    _batteryTimer?.cancel();
+    _batteryTimer = Timer.periodic(const Duration(minutes: 5), (_) {
+      readBattery();
+    });
+  }
+
+  Timer? _batteryTimer;
+
+  /// Read the ring's battery level (BLE Battery Service 2a19) and log it.
+  Future<void> readBattery() async {
+    final dev = _device;
+    if (dev == null || flashing) return;
+    try {
+      for (final s in dev.servicesList) {
+        for (final c in s.characteristics) {
+          if (_short(c.uuid) == '2a19') {
+            final v = await c.read();
+            if (v.isNotEmpty) {
+              batteryPercent = v[0];
+              store.addBatteryReading(v[0]);
+              debugPrint('SR116 BATTERY ${v[0]}%');
+              notifyListeners();
+            }
+            return;
+          }
+        }
+      }
+    } catch (_) {}
   }
 
   /// Keep the ring connected like the R13 (auto-reconnect on drop).
@@ -618,6 +649,7 @@ class SR116Service extends ChangeNotifier {
     _autoSyncTimer?.cancel();
     _activityPollTimer?.cancel();
     _heartbeatTimer?.cancel();
+    _batteryTimer?.cancel();
     _device = null;
     _write = null;
     _notify = null;

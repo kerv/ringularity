@@ -105,6 +105,40 @@ class SR116Store extends ChangeNotifier {
   final List<SR116Recording> recordings = [];
   final List<SR116Reading> heartRate = [];
   final List<SR116Reading> spo2 = [];
+
+  /// Ring battery % over time (oldest first), for drain-rate testing.
+  final List<SR116Reading> batteryLog = [];
+  void addBatteryReading(int pct) {
+    final now = DateTime.now();
+    if (batteryLog.isNotEmpty &&
+        now.difference(batteryLog.last.at) < const Duration(minutes: 4) &&
+        batteryLog.last.value == pct) {
+      return; // no change since a moment ago
+    }
+    batteryLog.add(SR116Reading(now, pct));
+    if (batteryLog.length > 3000) batteryLog.removeRange(0, batteryLog.length - 3000);
+    save();
+    notifyListeners();
+  }
+
+  /// Drain in %/hour over the last [window], from the oldest and newest
+  /// readings in it; null if there isn't enough data (needs >= 30 min and a
+  /// drop of at least 1%, ignoring charging).
+  double? batteryDrainPerHour({Duration window = const Duration(hours: 3)}) {
+    if (batteryLog.length < 2) return null;
+    final cutoff = DateTime.now().subtract(window);
+    final pts = [for (final r in batteryLog) if (r.at.isAfter(cutoff)) r];
+    if (pts.length < 2) return null;
+    // Only the span since the last charge (a rise means it was charging).
+    var start = 0;
+    for (var i = 1; i < pts.length; i++) {
+      if (pts[i].value > pts[i - 1].value) start = i;
+    }
+    final a = pts[start], b = pts.last;
+    final hrs = b.at.difference(a.at).inSeconds / 3600.0;
+    if (hrs < 0.5) return null;
+    return (a.value - b.value) / hrs;
+  }
   SR116Activity? activity;
   // Daily step rollover — guarantees a midnight reset even if the ring's own
   // counter doesn't (it over-counts hand motion and only got a correct clock on
@@ -301,6 +335,12 @@ class SR116Store extends ChangeNotifier {
         _stepBaselineDay = j['stBaseDay'] ?? '';
         _stepPrevDayLast = j['stPrev'] ?? 0;
         ringHistCutoff = j['ringCut'] ?? 0;
+        batteryLog
+          ..clear()
+          ..addAll([
+            for (final e in (j['battLog'] as List? ?? const []))
+              SR116Reading.fromJson(Map<String, dynamic>.from(e))
+          ]);
         ringMicPtt = j['ringMic'] ?? false;
         hermesEnabled = j['hermesOn'] ?? false;
         tapRemote = j['tapRemote'] ?? false;
@@ -351,6 +391,7 @@ class SR116Store extends ChangeNotifier {
         'stBaseDay': _stepBaselineDay,
         'stPrev': _stepPrevDayLast,
         'ringCut': ringHistCutoff,
+        'battLog': [for (final r in batteryLog) r.toJson()],
         'ringMic': ringMicPtt,
         'hermesOn': hermesEnabled,
         'tapRemote': tapRemote,

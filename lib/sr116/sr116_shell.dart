@@ -1653,8 +1653,14 @@ class _SettingsTab extends StatelessWidget {
                 _row('Ring',
                     store.isPaired ? (store.pairedRingName ?? 'SR116') : 'Not paired'),
                 const Divider(color: RC.line, height: 24),
-                _row('Battery',
-                    svc.batteryPercent != null ? '${svc.batteryPercent}%' : '–'),
+                _row(
+                    'Battery',
+                    svc.batteryPercent == null
+                        ? '–'
+                        : store.batteryDrainPerHour() == null
+                            ? '${svc.batteryPercent}%'
+                            : '${svc.batteryPercent}% · '
+                                '−${store.batteryDrainPerHour()!.toStringAsFixed(1)}%/h'),
                 const Divider(color: RC.line, height: 24),
                 _row(
                     'Status',
@@ -1825,6 +1831,8 @@ class _SettingsTab extends StatelessWidget {
             ),
             const SizedBox(height: 12),
             const _GestureCard(initiallyExpanded: true),
+            const SectionTitle('Battery test'),
+            const _BatteryLogCard(),
             const SectionTitle('Health & sync'),
             RCard(
               padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -2581,4 +2589,105 @@ class _LastNightCard extends StatelessWidget {
       const SizedBox(height: 16),
     ]);
   }
+}
+
+
+// ------------------------------------------------------------ battery log
+/// Battery % over time (read every 5 min while connected) with the drain
+/// rate, for measuring idle vs recording consumption.
+class _BatteryLogCard extends StatelessWidget {
+  const _BatteryLogCard();
+
+  @override
+  Widget build(BuildContext context) {
+    final store = context.watch<SR116Store>();
+    final svc = context.watch<SR116Service>();
+    final log = store.batteryLog;
+    final cutoff = DateTime.now().subtract(const Duration(hours: 12));
+    final recent = [for (final r in log) if (r.at.isAfter(cutoff)) r];
+    final d3 = store.batteryDrainPerHour();
+    final d1 = store.batteryDrainPerHour(window: const Duration(hours: 1));
+    String fmt(double? v) => v == null ? '–' : '${v.toStringAsFixed(1)}%/h';
+    final hoursLeft = (d3 != null && d3 > 0 && svc.batteryPercent != null)
+        ? svc.batteryPercent! / d3
+        : null;
+    return RCard(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Expanded(child: _kv('Now', svc.batteryPercent == null ? '–' : '${svc.batteryPercent}%')),
+          Expanded(child: _kv('Last 1 h', fmt(d1))),
+          Expanded(child: _kv('Last 3 h', fmt(d3))),
+        ]),
+        if (hoursLeft != null) ...[
+          const SizedBox(height: 10),
+          Text('At the 3-hour rate: about ${hoursLeft.toStringAsFixed(1)} h left.',
+              style: Txt.small),
+        ],
+        const SizedBox(height: 14),
+        if (recent.length >= 2)
+          SizedBox(height: 70, width: double.infinity,
+              child: CustomPaint(painter: _BatteryPainter(recent)))
+        else
+          Text('Readings appear every 5 minutes while the ring is connected.',
+              style: Txt.small),
+        const SizedBox(height: 10),
+        Text(
+            'To measure recording drain: note the rate idle for an hour, then '
+            'record for an hour (4 taps on, 4 taps off) and compare.',
+            style: Txt.small.copyWith(color: RC.faint)),
+        Align(
+          alignment: Alignment.centerRight,
+          child: TextButton(
+            onPressed: svc.isConnected ? () => svc.readBattery() : null,
+            child: const Text('Read now'),
+          ),
+        ),
+      ]),
+    );
+  }
+
+  Widget _kv(String k, String v) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(k.toUpperCase(), style: Txt.eyebrow.copyWith(fontSize: 10)),
+          const SizedBox(height: 2),
+          Text(v, style: Txt.big(RC.text, 18)),
+        ],
+      );
+}
+
+class _BatteryPainter extends CustomPainter {
+  _BatteryPainter(this.pts);
+  final List<SR116Reading> pts;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final t0 = pts.first.at.millisecondsSinceEpoch.toDouble();
+    final t1 = pts.last.at.millisecondsSinceEpoch.toDouble();
+    final span = (t1 - t0).clamp(1, double.infinity);
+    var lo = pts.map((p) => p.value).reduce((a, b) => a < b ? a : b).toDouble();
+    var hi = pts.map((p) => p.value).reduce((a, b) => a > b ? a : b).toDouble();
+    if (hi - lo < 10) {
+      final mid = (hi + lo) / 2;
+      lo = mid - 5;
+      hi = mid + 5;
+    }
+    Offset at(SR116Reading p) => Offset(
+        (p.at.millisecondsSinceEpoch - t0) / span * size.width,
+        size.height - (p.value - lo) / (hi - lo) * size.height);
+    final path = Path()..moveTo(at(pts.first).dx, at(pts.first).dy);
+    for (final p in pts.skip(1)) {
+      final o = at(p);
+      path.lineTo(o.dx, o.dy);
+    }
+    canvas.drawPath(
+        path,
+        Paint()
+          ..color = RC.readiness
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2);
+  }
+
+  @override
+  bool shouldRepaint(covariant _BatteryPainter old) => old.pts != pts;
 }
