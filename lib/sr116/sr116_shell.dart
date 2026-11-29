@@ -453,18 +453,25 @@ class _RecordingCardState extends State<_RecordingCard> {
 }
 
 // ---------------------------------------------------------------- Health tab
-class _HealthTab extends StatelessWidget {
+class _HealthTab extends StatefulWidget {
   const _HealthTab();
+  @override
+  State<_HealthTab> createState() => _HealthTabState();
+}
 
-  // Most recent ~24h of readings (relative to the newest), oldest-first for
-  // charting — robust to the ring's clock being off.
-  static List<SR116Reading> _recent(List<SR116Reading> all) {
-    if (all.isEmpty) return [];
-    final newest = all.first.at;
-    final out = all
-        .where((r) => newest.difference(r.at).inHours < 24)
-        .toList()
-      ..sort((a, b) => a.at.compareTo(b.at));
+class _HealthTabState extends State<_HealthTab> {
+  /// Null = today (live view, last 12 hours); otherwise a past calendar day.
+  DateTime? _day;
+
+  static DateTime _dateOnly(DateTime d) => DateTime(d.year, d.month, d.day);
+
+  /// Readings inside [from, to), oldest first for charting.
+  static List<SR116Reading> _between(
+      List<SR116Reading> all, DateTime from, DateTime to) {
+    final out = [
+      for (final r in all)
+        if (!r.at.isBefore(from) && r.at.isBefore(to)) r
+    ]..sort((a, b) => a.at.compareTo(b.at));
     return out;
   }
 
@@ -473,8 +480,25 @@ class _HealthTab extends StatelessWidget {
     final svc = context.watch<SR116Service>();
     final store = context.watch<SR116Store>();
     final busy = svc.status == SR116Status.measuring;
-    final hr = _recent(store.heartRate);
-    final sp = _recent(store.spo2);
+    final now = DateTime.now();
+    final today = _dateOnly(now);
+    final day = _day;
+    final isToday = day == null;
+    final from = isToday ? now.subtract(const Duration(hours: 12)) : day;
+    final to = isToday ? now.add(const Duration(minutes: 1))
+        : day.add(const Duration(days: 1));
+    final hr = _between(store.heartRate, from, to);
+    final sp = _between(store.spo2, from, to);
+    // Oldest day we have anything for (limits the back arrow).
+    DateTime oldest = today;
+    for (final r in store.heartRate) {
+      if (r.at.isBefore(oldest)) oldest = _dateOnly(r.at);
+    }
+    for (final s in store.sleep) {
+      if (s.start.isBefore(oldest)) oldest = _dateOnly(s.start);
+    }
+    final shown = day ?? today;
+    final span = isToday ? ' · last 12 h' : '';
     return GlowBackground(
       tint: RC.heart,
       child: SafeArea(
@@ -488,40 +512,62 @@ class _HealthTab extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(20, 0, 20, 32),
           children: [
             const _Header(eyebrow: 'Vitals', title: 'Health'),
-            const SizedBox(height: 24),
-            _InsightsCard(HealthInsights.compute(store)),
             const SizedBox(height: 16),
-            const _LastNightCard(),
-            Row(children: [
-              Expanded(
-                child: _MetricCard(
-                  label: 'Heart Rate',
-                  value: store.lastHr?.value.toString() ?? '–',
-                  unit: 'bpm',
-                  color: RC.heart,
-                  icon: Icons.favorite_rounded,
-                  sub: store.lastHr != null ? ago(store.lastHr!.at) : 'tap measure',
-                  onMeasure: busy ? null : () => svc.measureHeartRate(),
+            _DayBar(
+              label: isToday ? 'Today' : _fmtDay(shown),
+              onPrev: shown.isAfter(oldest)
+                  ? () => setState(() =>
+                      _day = _dateOnly(shown.subtract(const Duration(days: 1))))
+                  : null,
+              onNext: isToday
+                  ? null
+                  : () => setState(() {
+                        final next =
+                            _dateOnly(shown.add(const Duration(days: 1)));
+                        _day = next.isBefore(today) ? next : null;
+                      }),
+              onToday: isToday ? null : () => setState(() => _day = null),
+            ),
+            const SizedBox(height: 16),
+            if (isToday) ...[
+              _InsightsCard(HealthInsights.compute(store)),
+              const SizedBox(height: 16),
+            ],
+            _LastNightCard(day: day),
+            if (isToday) ...[
+              Row(children: [
+                Expanded(
+                  child: _MetricCard(
+                    label: 'Heart Rate',
+                    value: store.lastHr?.value.toString() ?? '–',
+                    unit: 'bpm',
+                    color: RC.heart,
+                    icon: Icons.favorite_rounded,
+                    sub: store.lastHr != null
+                        ? ago(store.lastHr!.at)
+                        : 'tap measure',
+                    onMeasure: busy ? null : () => svc.measureHeartRate(),
+                  ),
                 ),
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: _MetricCard(
-                  label: 'Blood Oxygen',
-                  value: store.lastSpo2?.value.toString() ?? '–',
-                  unit: '%',
-                  color: RC.oxygen,
-                  icon: Icons.bloodtype_rounded,
-                  sub: store.lastSpo2 != null
-                      ? ago(store.lastSpo2!.at)
-                      : 'tap measure',
-                  onMeasure: busy ? null : () => svc.measureSpo2(),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: _MetricCard(
+                    label: 'Blood Oxygen',
+                    value: store.lastSpo2?.value.toString() ?? '–',
+                    unit: '%',
+                    color: RC.oxygen,
+                    icon: Icons.bloodtype_rounded,
+                    sub: store.lastSpo2 != null
+                        ? ago(store.lastSpo2!.at)
+                        : 'tap measure',
+                    onMeasure: busy ? null : () => svc.measureSpo2(),
+                  ),
                 ),
-              ),
-            ]),
-            const _StatusLine(measurementsOnly: true),
+              ]),
+              const _StatusLine(measurementsOnly: true),
+            ],
             if (hr.length > 1) ...[
-              SectionTitle('Heart rate',
+              SectionTitle('Heart rate$span',
                   trailing: Text('${hr.length} readings', style: Txt.small)),
               _StatsRow(
                   values: hr.map((e) => e.value).toList(),
@@ -534,7 +580,7 @@ class _HealthTab extends StatelessWidget {
                   child: _TrendChart(data: hr, color: RC.heart)),
             ],
             if (sp.length > 1) ...[
-              const SectionTitle('Blood oxygen'),
+              SectionTitle('Blood oxygen$span'),
               _StatsRow(
                   values: sp.map((e) => e.value).toList(),
                   unit: '%',
@@ -545,12 +591,14 @@ class _HealthTab extends StatelessWidget {
                   child:
                       _TrendChart(data: sp, color: RC.oxygen, floor: 85, ceil: 100)),
             ],
-            if (store.heartRate.isEmpty && store.spo2.isEmpty)
+            if (hr.length <= 1 && sp.length <= 1)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 40),
                 child: Center(
                     child: Text(
-                        'Wear the ring — HR logs every 5 min and syncs here.',
+                        isToday
+                            ? 'Wear the ring — HR logs every 5 min and syncs here.'
+                            : 'No heart-rate or oxygen readings for this day.',
                         style: Txt.small)),
               ),
           ],
@@ -561,7 +609,50 @@ class _HealthTab extends StatelessWidget {
   }
 }
 
-/// A row of stat tiles (min / avg / max [/ resting]).
+/// ‹ day ›  selector for browsing earlier days.
+class _DayBar extends StatelessWidget {
+  const _DayBar(
+      {required this.label, this.onPrev, this.onNext, this.onToday});
+  final String label;
+  final VoidCallback? onPrev, onNext, onToday;
+
+  @override
+  Widget build(BuildContext context) => Row(children: [
+        IconButton(
+          onPressed: onPrev,
+          icon: const Icon(Icons.chevron_left_rounded),
+          color: RC.text,
+          disabledColor: RC.faint.withValues(alpha: 0.4),
+          tooltip: 'Previous day',
+        ),
+        Expanded(
+          child: Center(
+            child: InkWell(
+              onTap: onToday,
+              borderRadius: BorderRadius.circular(16),
+              child: Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  Text(label, style: Txt.h2.copyWith(fontSize: 17)),
+                  if (onToday != null)
+                    Text('Back to today',
+                        style: Txt.small.copyWith(color: _accent)),
+                ]),
+              ),
+            ),
+          ),
+        ),
+        IconButton(
+          onPressed: onNext,
+          icon: const Icon(Icons.chevron_right_rounded),
+          color: RC.text,
+          disabledColor: RC.faint.withValues(alpha: 0.4),
+          tooltip: 'Next day',
+        ),
+      ]);
+}
+
 class _StatsRow extends StatelessWidget {
   const _StatsRow(
       {required this.values,
@@ -1851,16 +1942,44 @@ class _SettingsTab extends StatelessWidget {
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   activeThumbColor: RC.heart,
-                  title: const Text('Auto heart rate (every 5 min)',
-                      style: Txt.body),
+                  title: const Text('Auto heart rate & oxygen', style: Txt.body),
                   subtitle: Text(
                       svc.isConnected
-                          ? 'Ring measures HR all day on its own'
+                          ? 'The ring measures on its own all day. Longer '
+                              'intervals save battery.'
                           : 'Applies next time the ring connects',
                       style: Txt.small),
                   value: context.watch<SR116Store>().autoHr,
                   onChanged: (v) => svc.setAutoHeartRate(v),
                 ),
+                if (context.watch<SR116Store>().autoHr)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: Row(children: [
+                      const Expanded(
+                          child: Text('Measure every', style: Txt.body)),
+                      SegmentedButton<int>(
+                        showSelectedIcon: false,
+                        style: ButtonStyle(
+                            visualDensity: VisualDensity.compact,
+                            textStyle: WidgetStatePropertyAll(Txt.small)),
+                        segments: const [
+                          ButtonSegment(value: 5, label: Text('5m')),
+                          ButtonSegment(value: 10, label: Text('10m')),
+                          ButtonSegment(value: 15, label: Text('15m')),
+                          ButtonSegment(value: 30, label: Text('30m')),
+                        ],
+                        selected: {
+                          const [5, 10, 15, 30].contains(
+                                  context.watch<SR116Store>().autoHrMinutes)
+                              ? context.watch<SR116Store>().autoHrMinutes
+                              : 5
+                        },
+                        onSelectionChanged: (s) =>
+                            svc.setAutoHrMinutes(s.first),
+                      ),
+                    ]),
+                  ),
                 const Divider(color: RC.line, height: 1),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
@@ -2551,12 +2670,17 @@ class _GestureCard extends StatelessWidget {
 
 // ------------------------------------------------------------ last night
 class _LastNightCard extends StatelessWidget {
-  const _LastNightCard();
+  const _LastNightCard({this.day});
+
+  /// Null = most recent night; otherwise the night that ended on this day.
+  final DateTime? day;
 
   @override
   Widget build(BuildContext context) {
     final store = context.watch<SR116Store>();
-    final night = lastNightSegments(store.sleep, store.heartRate);
+    final night = day == null
+        ? lastNightSegments(store.sleep, store.heartRate)
+        : nightSegmentsFor(store.sleep, store.heartRate, day!);
     List<SR116Reading> inNight(List<SR116Reading> all) {
       if (night.isEmpty) return const [];
       final s = night.first.start, e = night.last.end;
@@ -2569,7 +2693,7 @@ class _LastNightCard extends StatelessWidget {
     }
 
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      SectionTitle('Last night',
+      SectionTitle(day == null ? 'Last night' : 'Sleep',
           trailing: night.isEmpty
               ? null
               : Text('Tap for details',
@@ -2584,7 +2708,10 @@ class _LastNightCard extends StatelessWidget {
             ? SizedBox(
                 height: 90,
                 child: Center(
-                    child: Text('Wear the ring overnight to see sleep.',
+                    child: Text(
+                        day == null
+                            ? 'Wear the ring overnight to see sleep.'
+                            : 'No sleep recorded for the night ending this day.',
                         style: Txt.small)))
             : Column(
                 crossAxisAlignment: CrossAxisAlignment.start,

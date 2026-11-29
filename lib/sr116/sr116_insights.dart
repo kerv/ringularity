@@ -56,8 +56,15 @@ List<SleepSegment> lastNightSegments(List<SleepSegment> allRaw,
 ///     overstatement), everything else asleep = Light, no REM;
 ///   * Awake = the ring's explicit awake flag for 10+ minutes, or 30+ minutes
 ///     of continuous movement; shorter blips are tossing and turning (Light).
+/// The night that ended on calendar [day] (the longest sleep session whose
+/// last asleep record falls on that date). Empty if there is none.
+List<SleepSegment> nightSegmentsFor(List<SleepSegment> allRaw,
+        List<SR116Reading> hrAll, DateTime day) =>
+    _flaggedNight(allRaw, hrAll, day: day);
+
 List<SleepSegment> _flaggedNight(
-    List<SleepSegment> allRaw, List<SR116Reading> hrAll) {
+    List<SleepSegment> allRaw, List<SR116Reading> hrAll,
+    {DateTime? day}) {
   final segs = [
     for (final s in allRaw)
       if (s.stage & 0x100 != 0) s
@@ -95,7 +102,14 @@ List<SleepSegment> _flaggedNight(
   (int, int)? pick;
   var best = 0;
   for (final r in sessions) {
-    if (newest.difference(segs[r.$2].end).inHours >= 24) continue;
+    final end = segs[r.$2].end;
+    if (day != null) {
+      if (end.year != day.year || end.month != day.month || end.day != day.day) {
+        continue;
+      }
+    } else if (newest.difference(end).inHours >= 24) {
+      continue;
+    }
     final m = asleepMin(r);
     if (m > best) {
       best = m;

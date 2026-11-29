@@ -199,6 +199,10 @@ class SR116Store extends ChangeNotifier {
   }
   bool autoTranscribe = true;
   bool autoHr = false;
+
+  /// Minutes between automatic heart-rate/SpO2 readings. The stock ring
+  /// firmware accepts 5 or more as given; anything lower it replaces with 15.
+  int autoHrMinutes = 5;
   bool backgroundSync = false; // keep syncing via a foreground service
   void setBackgroundSync(bool v) {
     backgroundSync = v;
@@ -322,6 +326,7 @@ class SR116Store extends ChangeNotifier {
             .toList();
         autoTranscribe = j['autoTranscribe'] ?? true;
         autoHr = j['autoHr'] ?? false;
+        autoHrMinutes = j['autoHrMin'] ?? 5;
         backgroundSync = j['bgSync'] ?? false;
         stepGoal = j['stepGoal'] ?? 8000;
         is24h = j['is24h'] ?? true;
@@ -378,6 +383,7 @@ class SR116Store extends ChangeNotifier {
         'sleep': sleep.map((s) => s.toJson()).toList(),
         'autoTranscribe': autoTranscribe,
         'autoHr': autoHr,
+        'autoHrMin': autoHrMinutes,
         'bgSync': backgroundSync,
         'stepGoal': stepGoal,
         'is24h': is24h,
@@ -446,9 +452,20 @@ class SR116Store extends ChangeNotifier {
     _stepPrevDayLast = raw;
   }
 
+  /// Merge freshly synced sleep records into the stored history (the ring
+  /// only holds 7 days; the phone keeps ~40). Same-start records are replaced.
   void setSleep(List<SleepSegment> segs) {
-    sleep = segs;
+    final byStart = <int, SleepSegment>{
+      for (final s in sleep) s.start.millisecondsSinceEpoch: s,
+      for (final s in segs) s.start.millisecondsSinceEpoch: s,
+    };
+    final cutoff = DateTime.now().subtract(const Duration(days: 40));
+    sleep = [
+      for (final s in byStart.values)
+        if (s.start.isAfter(cutoff)) s
+    ]..sort((a, b) => a.start.compareTo(b.start));
     save();
+    notifyListeners();
   }
 
   /// Merge history readings (from the ring's stored HR/SpO2 log), de-duping by
@@ -460,7 +477,7 @@ class SR116Store extends ChangeNotifier {
         if (seen.add(r.at.millisecondsSinceEpoch)) into.add(r);
       }
       into.sort((a, b) => b.at.compareTo(a.at));
-      if (into.length > 3000) into.removeRange(3000, into.length);
+      if (into.length > 12000) into.removeRange(12000, into.length);
     }
 
     merge(heartRate, hr);

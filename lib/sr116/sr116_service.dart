@@ -1138,13 +1138,28 @@ class SR116Service extends ChangeNotifier {
   /// Toggle auto heart-rate. Settable any time: the preference is stored now and
   /// pushed to the ring the next time it connects (this ring disconnects when
   /// idle, so settings can't require a live link).
-  Future<void> setAutoHeartRate(bool enable, {int intervalMin = 5}) async {
+  Future<void> setAutoHeartRate(bool enable) async {
     store.autoHr = enable;
     store.save();
+    notifyListeners();
     if (isConnected) {
       await _sendAutoHr();
-      _set(SR116Status.connected,
-          enable ? 'Auto heart rate on (every ${intervalMin}m).' : 'Auto heart rate off.');
+      _set(
+          SR116Status.connected,
+          enable
+              ? 'Auto heart rate on (every ${store.autoHrMinutes} min).'
+              : 'Auto heart rate off.');
+    }
+  }
+
+  /// Change how often the ring measures HR/SpO2 on its own.
+  Future<void> setAutoHrMinutes(int minutes) async {
+    store.autoHrMinutes = minutes;
+    store.save();
+    notifyListeners();
+    if (isConnected && store.autoHr) {
+      await _sendAutoHr();
+      _set(SR116Status.connected, 'Auto heart rate every $minutes min.');
     }
   }
 
@@ -1152,7 +1167,7 @@ class SR116Service extends ChangeNotifier {
     if (_write == null) return;
     try {
       await _write34(sr116BuildPacket(SR116Cmd.setAutoHr,
-          data: [0, 0, 23, 59, store.autoHr ? 1 : 0, 5]));
+          data: [0, 0, 23, 59, store.autoHr ? 1 : 0, store.autoHrMinutes]));
     } catch (_) {}
   }
 
