@@ -55,8 +55,11 @@ class _SR116ShellState extends State<SR116Shell> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     // Re-assert the foreground service whenever the app comes to the front.
+    final svc = context.read<SR116Service>();
+    svc.appVisible = state == AppLifecycleState.resumed;
     if (state == AppLifecycleState.resumed) {
-      context.read<SR116Service>().applyBackgroundSync();
+      svc.applyBackgroundSync();
+      if (svc.isConnected) svc.refreshActivity(quiet: true);
     }
   }
 

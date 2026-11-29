@@ -105,6 +105,34 @@ class SR116Service extends ChangeNotifier {
   // Live recording state pushed on cmd 0x2F (true = recording now).
   bool? isRecording;
 
+  /// Whether the app is on screen (set by the shell). Cosmetic polling such
+  /// as the live step count only runs while it is.
+  bool appVisible = true;
+
+  bool? _linkFast;
+
+  /// Bluetooth connection interval. Fast (7.5-15 ms) is needed for uploads,
+  /// push-to-talk and flashing: without it uploads crawl. The rest of the
+  /// time the low-power interval (100-125 ms) lets the ring's radio sleep
+  /// between events, which is most of its idle drain.
+  Future<void> _setLinkFast(bool fast) async {
+    final dev = _device;
+    if (dev == null || _linkFast == fast) return;
+    try {
+      await dev.requestConnectionPriority(
+          connectionPriorityRequest:
+              fast ? ConnectionPriority.high : ConnectionPriority.lowPower);
+      _linkFast = fast;
+      debugPrint('SR116 link ${fast ? 'FAST' : 'low-power'}');
+    } catch (e) {
+      debugPrint('SR116 connection priority request failed: $e');
+    }
+  }
+
+  /// While the ring is recording, automatic sync waits until this many
+  /// finished 5-minute files are waiting, then pulls them in one go.
+  static const int recordingBatchFiles = 4;
+
   /// Flash the ring's green LED [times] times (the SR116 has no motor, so this
   /// is the only user-facing feedback channel — connect, sync-done, find-ring).
   Future<void> blinkLed([int times = 1]) async {
@@ -168,6 +196,7 @@ class SR116Service extends ChangeNotifier {
     if (down) {
       if (_pttActive) return;
       _pttActive = true;
+      _setLinkFast(true);
       _pttCmdCounts.clear();
       _pttRaw.clear();
       _parser.reset();
@@ -197,6 +226,7 @@ class SR116Service extends ChangeNotifier {
       final ts = _parser.firstAudioTimestamp;
       _pttActive = false;
       pttListening = false;
+      if (!_syncingRecordings) _setLinkFast(false);
       debugPrint('SR116 PTT done: ${frames.length} frames, cmds=$_pttCmdCounts');
       if (_pttRaw.isNotEmpty) {
         try {
@@ -288,16 +318,10 @@ class SR116Service extends ChangeNotifier {
       try {
         await dev.requestMtu(512);
       } catch (_) {}
-      // LoraFit parity: request high connection priority (7.5-15 ms interval)
-      // once connected. Without it offline uploads crawl (~34 pkt/s) and the
-      // ring abandons long files ~35 s in.
-      try {
-        await dev.requestConnectionPriority(
-            connectionPriorityRequest: ConnectionPriority.high);
-        debugPrint('SR116 connection priority HIGH requested');
-      } catch (e) {
-        debugPrint('SR116 connection priority request failed: $e');
-      }
+      // Start fast for the connect-time sync; _startAutoSync drops to the
+      // low-power interval once that is done (see _setLinkFast).
+      _linkFast = null;
+      await _setLinkFast(true);
       final services = await dev.discoverServices();
       // One-time GATT dump (chip/SUOTA recon): list every service + char UUID.
       for (final s in services) {
@@ -445,12 +469,15 @@ class SR116Service extends ChangeNotifier {
       await syncSleep();
       await syncHealthHistory();
       store.markSynced();
+      if (!_pttActive && !_syncingRecordings && !flashing) {
+        await _setLinkFast(false);
+      }
     });
     _autoSyncTimer = Timer.periodic(const Duration(seconds: 120), (_) {
       // Skip automatic retries of a file that already stalled (it restarts
       // from packet 1 every time and ties the ring up); a manual sync retries.
       if (status == SR116Status.connected && !_stalledFilePending) {
-        syncRecordings();
+        syncRecordings(auto: true);
       }
     });
     // App heartbeat (0x3E). Stock firmware arms a 5 s watchdog after the
@@ -473,7 +500,9 @@ class SR116Service extends ChangeNotifier {
     // Poll steps more often so the count visibly tracks movement.
     _activityPollTimer?.cancel();
     _activityPollTimer = Timer.periodic(const Duration(seconds: 45), (_) {
-      if (status == SR116Status.connected) refreshActivity(quiet: true);
+      if (status == SR116Status.connected && appVisible) {
+        refreshActivity(quiet: true);
+      }
     });
     _batteryTimer?.cancel();
     _batteryTimer = Timer.periodic(const Duration(minutes: 5), (_) {
@@ -797,7 +826,15 @@ class SR116Service extends ChangeNotifier {
           break;
         case SR116Cmd.queryAudioState: // 0x2F — 0x50 recording / 0x40 idle
           if (p.data.isNotEmpty) {
-            isRecording = p.data[0] == 0x50;
+            // bit 0x10 = recording on the ring, bit 0x20 = uploading
+            final was = isRecording;
+            isRecording = (p.data[0] & 0x10) != 0;
+            // Recording just ended: fetch what is left without waiting for
+            // the next timer tick.
+            if (was == true && isRecording == false && p.data[0] == 0) {
+              Future.delayed(const Duration(seconds: 2),
+                  () => syncRecordings(auto: true));
+            }
             debugPrint('SR116 audioState: '
                 '${isRecording! ? "RECORDING" : "idle"} (0x${p.data[0]
                 .toRadixString(16)})');
@@ -946,20 +983,23 @@ class SR116Service extends ChangeNotifier {
 
   bool _syncingRecordings = false;
 
-  Future<SR116Recording?> syncRecordings() async {
+  /// [auto] = started by the timer, not by the user: while the ring is
+  /// recording it waits for a batch of files instead of pulling each one.
+  Future<SR116Recording?> syncRecordings({bool auto = false}) async {
     if (_pttActive) return null; // don't reset the parser mid push-to-talk
     // Never run two pulls at once (startup sync + timer/button overlapped and
     // saved the same file twice).
     if (_syncingRecordings) return null;
     _syncingRecordings = true;
     try {
-      return await _syncRecordingsInner();
+      return await _syncRecordingsInner(auto);
     } finally {
       _syncingRecordings = false;
+      if (!_pttActive && !flashing) _setLinkFast(false);
     }
   }
 
-  Future<SR116Recording?> _syncRecordingsInner() async {
+  Future<SR116Recording?> _syncRecordingsInner(bool auto) async {
     if (!isConnected || _write == null) {
       if (!await connect()) return null;
     }
@@ -982,6 +1022,19 @@ class SR116Service extends ChangeNotifier {
       _set(SR116Status.connected, 'No recordings on the ring.');
       return null;
     }
+
+    if (auto && fileCount != null) {
+      // Refresh the recording flag (the ring answers on 0x2F).
+      await _write34(sr116QueryAudioState());
+      await Future.delayed(const Duration(milliseconds: 400));
+      if (isRecording == true && fileCount < recordingBatchFiles) {
+        debugPrint('SR116 batching: recording, $fileCount file(s) waiting');
+        _set(SR116Status.connected,
+            'Recording… $fileCount piece${fileCount == 1 ? '' : 's'} waiting');
+        return null;
+      }
+    }
+    await _setLinkFast(true);
 
     SR116Recording? last;
     var saved = 0;
@@ -1658,6 +1711,7 @@ class SR116Service extends ChangeNotifier {
       notifyListeners();
       return;
     }
+    await _setLinkFast(true);
     final img = await inspectFirmwareFile();
     if (img == null || !img.crcOk || !img.potOk) {
       flashStatus = 'Refusing to flash: ${flashStatus ?? 'invalid file'}';
