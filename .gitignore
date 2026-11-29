@@ -66,3 +66,6 @@ android/build/
 # Reverse-engineering reference (vendor code — never commit)
 lorafit-decompiled/
 *.xapk
+
+# Vendor firmware images (not ours to publish); keep local copies here.
+firmware/stock/
