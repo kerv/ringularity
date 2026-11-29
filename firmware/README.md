@@ -5,11 +5,13 @@ Dialog-SUOTA-compatible BLE service).
 
 | File | What it is | MD5 |
 |---|---|---|
-| `V133_4tap.bin` | **Custom build** currently on the ring: stock V132 + 4-tap recording toggle. Reports firmware version 133. | `0ced341335bf74af5013130e215f2142` |
+| `V134_long.bin` | **Latest custom build**: V133 + no 30-minute recording limit (records until storage is full, ~1 h). Reports firmware version 134. | `da61d20c357d252d02e079a30f563540` |
+| `V133_4tap.bin` | Custom build: stock V132 + 4-tap recording toggle. Reports firmware version 133. | `0ced341335bf74af5013130e215f2142` |
 | `stock/A5DA1001_V132.bin` | **Not in this repo** (vendor's file; `firmware/stock/` is git-ignored). Vendor firmware V132 for the sister model A5DA1001, exactly as published. Base image for the custom build and the **recovery image** — keep your own copy here. | `67d966cf2f5c5c69395b7251f175d383` |
 | `tools/unpack_ab202x_pot.py` | Unpacks a SUOTA `.bin` (decrypts + decompresses) into the plaintext flash image, app, boot code and updater. | |
 | `tools/pack_ab202x_pot.py` | Repacks an unpacked directory into a flashable `.bin`, recomputing every checksum. | |
 | `tools/patch_v133_4tap.py` | Applies the 4-tap patch to an unpacked V132. | |
+| `tools/patch_v134_long.py` | Applies the recording-limit patch to an unpacked V133. | |
 
 The ring originally shipped with firmware 152 (model A5DAA001). No image of
 that firmware exists, so **there is no way back to it**; V132 is the recovery
@@ -30,6 +32,16 @@ limit), with the same LED feedback as hold-to-record.
   "4_click" log still works.
 - The reported version constant at `0x10006a58` changes from 132 to 133.
 
+### V134: no 30-minute limit
+
+Stock V132 stops an on-ring recording at 1,800,000 ms (the check at
+`0x10005c3a`). V134 raises that to 4 hours, so in practice a recording runs
+until the audio storage is full. That storage is a fixed flash area
+(`0x20000`–`0x754000`, about 7.2 MB), which holds **about 62 minutes of audio in
+total**, shared by every recording still on the ring, so sync often. When it
+fills, the firmware closes the recording through its normal stop path, so
+nothing is lost. A one-hour file downloads in about 7–8 minutes.
+
 Nothing on the boot path is touched. Do not place code at the end of the app
 image: `0x1003be00` onward is a data/config block, not padding.
 
@@ -48,7 +60,16 @@ python3 tools/pack_ab202x_pot.py stock/A5DA1001_V132.bin /tmp/v133 \
 python3 tools/unpack_ab202x_pot.py V133_4tap.bin -o /tmp/check   # all "match=True"
 ```
 
-The result is byte-identical to the committed `V133_4tap.bin`.
+The result is byte-identical to the committed `V133_4tap.bin`. V134 builds on
+top of it:
+
+```sh
+python3 tools/unpack_ab202x_pot.py V133_4tap.bin -o /tmp/v133b
+mkdir /tmp/v134 && cp /tmp/v133b/updater_*.bin /tmp/v134/
+python3 tools/patch_v134_long.py /tmp/v133b /tmp/v134
+python3 tools/pack_ab202x_pot.py stock/A5DA1001_V132.bin /tmp/v134 \
+    -o V134_long.bin --recompute-flash-crcs --version 1.134
+```
 
 Always pass `--recompute-flash-crcs` after editing the flash image: the
 unpacker does not check the per-sector CRC table or region CRCs, so an image
@@ -59,14 +80,14 @@ can unpack cleanly and still be rejected by the ring.
 The app flashes `sr116_fw.bin` from its external files folder:
 
 ```sh
-adb push V133_4tap.bin \
+adb push V134_long.bin \
     /sdcard/Android/data/com.example.flutter_application_1/files/sr116_fw.bin
 ```
 
 Then in the app: Settings → Advanced → Firmware & diagnostics → **Check
 firmware file**, then **Flash firmware…** (needs at least 50% battery; takes
 about two minutes). The ring reboots and reconnects; the firmware version in
-the same section should read 133.
+the same section should read 134.
 
 To go back to stock V132, push `stock/A5DA1001_V132.bin` to the same path and
 flash it the same way. This works as long as the ring still boots and
