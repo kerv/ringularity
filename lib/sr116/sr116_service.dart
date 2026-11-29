@@ -19,6 +19,7 @@ import 'sr116_protocol.dart';
 import 'sr116_store.dart';
 import 'sr116_suota.dart';
 import 'sr116_hermes.dart';
+import 'sr116_ogg.dart';
 import 'sr116_transcriber.dart';
 
 String _short(Guid g) {
@@ -427,6 +428,16 @@ class SR116Service extends ChangeNotifier {
   // then periodically — so a 4-tap voice note appears without a manual sync.
   void _startAutoSync() {
     _autoSyncTimer?.cancel();
+    // Remove converted copies an older build left beside each recording.
+    store.recordingsDir().then((d) async {
+      await for (final e in d.list()) {
+        if (e is File && e.path.endsWith('.wav.wav')) {
+          try {
+            await e.delete();
+          } catch (_) {}
+        }
+      }
+    }).catchError((_) {});
     Future.delayed(const Duration(seconds: 2), () async {
       if (_write == null) return;
       await refreshActivity(quiet: true); // load today's steps on connect
@@ -1112,22 +1123,33 @@ class SR116Service extends ChangeNotifier {
     final wav = sr116PcmToWav(pcm);
     final dir = await store.recordingsDir();
     final id = DateTime.now().millisecondsSinceEpoch.toString();
-    final path = '${dir.path}/rec_$id.wav';
+    // On-ring recordings keep the ring's own Opus packets in an .ogg file
+    // (~7 MB/h instead of ~115 MB/h as WAV). Push-to-talk clips stay WAV.
+    final ogg = kind == 'ring';
+    final path = '${dir.path}/rec_$id.${ogg ? 'ogg' : 'wav'}';
     // Use the ring's embedded record-time (6-byte ts, seconds or ms), not now.
     final recordedAt = (tsRaw != null && tsRaw > 0)
         ? (tsRaw > 100000000000
             ? sr116RingTime(tsRaw ~/ 1000)
             : sr116RingTime(tsRaw))
         : DateTime.now();
-    if (kind == 'ring') {
-      final joined = await _appendToPrevious(pcm, wav, recordedAt, path);
-      if (joined != null) return joined;
+    final addSec = pcm.length / 16000.0;
+    if (ogg) {
+      final prev = await _appendToPrevious(frames, addSec, recordedAt);
+      if (prev != null) {
+        if (store.autoTranscribe) {
+          _transcribeTemp(wav, (t) => store.appendTranscript(prev.id, t));
+        }
+        return prev;
+      }
+      await oggOpusWrite(path, frames);
+    } else {
+      await File(path).writeAsBytes(wav);
     }
-    await File(path).writeAsBytes(wav);
     final rec = SR116Recording(
       id: id,
       recordedAt: recordedAt,
-      durationSec: pcm.length / 16000.0,
+      durationSec: addSec,
       wavPath: path,
       kind: kind,
     );
@@ -1135,25 +1157,23 @@ class SR116Service extends ChangeNotifier {
     // Auto-transcribe in the background (serialized by the transcriber queue);
     // the transcript appears on the card when done.
     if (store.autoTranscribe) {
-      SR116Transcriber.instance
-          .transcribeWav(rec.wavPath)
-          .then((text) => store.setTranscript(rec.id, text, 'auto'))
-          .catchError((_) {});
+      _transcribeTemp(wav, (t) => store.setTranscript(rec.id, t, 'auto'));
     }
     return rec;
   }
 
   /// V135+ firmware cuts a long on-ring recording into 5-minute files without
   /// stopping the mic. If this piece starts where an earlier one ended, and
-  /// that one ended on a 5-minute boundary, append it to the same WAV so the
-  /// session shows as one recording (up to an hour each). Returns the extended recording, or null
-  /// if this piece starts a new one.
+  /// that one ended on a 5-minute boundary, append it to the same file so the
+  /// session shows as one recording (up to an hour each). Returns the
+  /// extended recording, or null if this piece starts a new one.
   Future<SR116Recording?> _appendToPrevious(
-      List<int> pcm, Uint8List wav, DateTime recordedAt, String tmpPath) async {
+      List<Uint8List> frames, double addSec, DateTime recordedAt) async {
     const splitSec = 300.0;
     SR116Recording? prev;
     for (final r in store.recordings) {
-      if (r.kind != 'ring' || r.durationSec < splitSec - 0.05) continue;
+      if (r.kind != 'ring' || !r.wavPath.endsWith('.ogg')) continue;
+      if (r.durationSec < splitSec - 0.05) continue;
       // One card per hour, so an all-day session stays browsable.
       if (r.durationSec > 3600 - 0.05) continue;
       final over = r.durationSec % splitSec;
@@ -1169,48 +1189,55 @@ class SR116Service extends ChangeNotifier {
     }
     if (prev == null) return null;
     try {
-      final f = File(prev.wavPath);
-      final oldLen = await f.length();
-      if (oldLen < 44 || wav.length <= 44) return null;
-      final data = Uint8List.sublistView(wav, 44);
-      final raf = await f.open(mode: FileMode.append);
-      await raf.writeFrom(data);
-      await raf.close();
-      // Patch the RIFF and data chunk sizes.
-      final total = oldLen + data.length;
-      final w = await f.open(mode: FileMode.writeOnlyAppend);
-      Uint8List u32(int v) =>
-          Uint8List(4)..buffer.asByteData().setUint32(0, v, Endian.little);
-      await w.setPosition(4);
-      await w.writeFrom(u32(total - 8));
-      await w.setPosition(40);
-      await w.writeFrom(u32(total - 44));
-      await w.close();
+      await oggOpusAppend(prev.wavPath, frames);
     } catch (e) {
       debugPrint('SR116 stitch failed: $e');
       return null;
     }
-    final addSec = pcm.length / 16000.0;
     store.extendRecording(prev.id, addSec);
     debugPrint('SR116 stitched ${addSec.toStringAsFixed(1)} s onto '
         '${prev.id} -> ${prev.durationSec.toStringAsFixed(1)} s');
-    if (store.autoTranscribe) {
-      // Transcribe only the new piece and add it to the existing text.
-      final id = prev.id;
+    return prev;
+  }
+
+  /// Transcribe WAV bytes through a temporary file (Whisper needs a WAV on
+  /// disk and leaves a converted copy next to it; both are removed).
+  void _transcribeTemp(Uint8List wav, void Function(String) onText) {
+    () async {
+      final tmp = await getTemporaryDirectory();
+      final path =
+          '${tmp.path}/tr_${DateTime.now().microsecondsSinceEpoch}.wav';
       try {
-        await File(tmpPath).writeAsBytes(wav);
-        SR116Transcriber.instance.transcribeWav(tmpPath).then((text) {
-          store.appendTranscript(id, text);
-        }).catchError((_) {}).whenComplete(() async {
-          for (final p in [tmpPath, '$tmpPath.wav']) {
-            try {
-              await File(p).delete();
-            } catch (_) {}
-          }
-        });
+        await File(path).writeAsBytes(wav);
+        onText(await SR116Transcriber.instance.transcribeWav(path));
+      } catch (_) {
+      } finally {
+        for (final p in [path, '$path.wav']) {
+          try {
+            await File(p).delete();
+          } catch (_) {}
+        }
+      }
+    }();
+  }
+
+  /// A 16 kHz WAV of [rec] for consumers that need one (Whisper, Hermes).
+  /// WAV recordings are returned as they are; .ogg ones are decoded to a
+  /// temporary file the caller should delete when [temporary] is true.
+  Future<(String path, bool temporary)> wavFor(SR116Recording rec) async {
+    if (!rec.wavPath.endsWith('.ogg')) return (rec.wavPath, false);
+    await _ensureOpus();
+    _decoder ??= SimpleOpusDecoder(sampleRate: 16000, channels: 1);
+    final pcm = <int>[];
+    for (final f in await oggOpusRead(rec.wavPath)) {
+      try {
+        pcm.addAll(_decoder!.decode(input: f));
       } catch (_) {}
     }
-    return prev;
+    final tmp = await getTemporaryDirectory();
+    final path = '${tmp.path}/dec_${rec.id}.wav';
+    await File(path).writeAsBytes(sr116PcmToWav(pcm));
+    return (path, true);
   }
 
   /// Enable/disable the ring's built-in auto heart-rate (all day, every
@@ -1551,10 +1578,20 @@ class SR116Service extends ChangeNotifier {
     () async {
       hermesError = null;
       try {
-        final r = await HermesBridge.instance.ask(rec.wavPath, onStage: (st) {
-          hermesStage = st;
-          notifyListeners();
-        });
+        final (wavPath, tempWav) = await wavFor(rec);
+        final HermesResult r;
+        try {
+          r = await HermesBridge.instance.ask(wavPath, onStage: (st) {
+            hermesStage = st;
+            notifyListeners();
+          });
+        } finally {
+          if (tempWav) {
+            try {
+              await File(wavPath).delete();
+            } catch (_) {}
+          }
+        }
         hermesTranscript = r.transcript;
         hermesResponse = r.response;
         hermesStage = HermesStage.complete;

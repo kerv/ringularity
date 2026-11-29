@@ -5,6 +5,7 @@
 // whisper.cpp holds a single native context, so concurrent transcriptions
 // collide. We serialize all requests through a queue (one at a time) and keep
 // the model loaded between runs for speed.
+import 'dart:io';
 import 'dart:async';
 
 import 'package:whisper_ggml/whisper_ggml.dart';
@@ -41,6 +42,10 @@ class SR116Transcriber {
       if (result == null) {
         throw Exception('Whisper returned no result');
       }
+      // The plugin converts its input to "<path>.wav" and leaves it behind.
+      try {
+        await File('$wavPath.wav').delete();
+      } catch (_) {}
       final text = result.transcription.text.trim();
       onStatus?.call('Done.');
       return text.isEmpty ? '(no speech detected)' : text;

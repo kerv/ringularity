@@ -1,5 +1,6 @@
 // SR116 recorder-ring experience. Tabs: Record · Health · Activity · Settings.
 // Fully on-device.
+import 'dart:io';
 import 'dart:math';
 
 import 'package:audioplayers/audioplayers.dart';
@@ -343,9 +344,13 @@ class _RecordingCardState extends State<_RecordingCard> {
     final store = context.read<SR116Store>();
     final messenger = ScaffoldMessenger.of(context);
     setState(() => _transcribing = true);
+    final svc = context.read<SR116Service>();
+    String? tmpWav;
     try {
+      final (wavPath, temporary) = await svc.wavFor(widget.rec);
+      if (temporary) tmpWav = wavPath;
       final text = await SR116Transcriber.instance.transcribeWav(
-        widget.rec.wavPath,
+        wavPath,
         onStatus: (s) => messenger
           ..hideCurrentSnackBar()
           ..showSnackBar(SnackBar(content: Text(s))),
@@ -355,6 +360,11 @@ class _RecordingCardState extends State<_RecordingCard> {
       messenger.showSnackBar(
           SnackBar(content: Text('Transcription failed: $e')));
     } finally {
+      for (final p in [tmpWav, if (tmpWav != null) '$tmpWav.wav']) {
+        try {
+          if (p != null) await File(p).delete();
+        } catch (_) {}
+      }
       if (mounted) setState(() => _transcribing = false);
     }
   }
