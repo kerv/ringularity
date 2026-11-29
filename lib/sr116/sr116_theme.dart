@@ -332,17 +332,22 @@ class _HypnoPainter extends CustomPainter {
     final t0 = s.first.start.millisecondsSinceEpoch;
     final span = s.last.end.millisecondsSinceEpoch - t0;
     if (span <= 0) return;
-    final rowH = size.height / 4;
+    final hasRem = s.any((x) => x.stage == 4);
+    final rows = hasRem ? 4 : 3;
+    int rowOf(int stage) => hasRem
+        ? _row(stage)
+        : switch (stage) { 3 => 0, 2 => 1, 4 => 1, _ => 2 };
+    final rowH = size.height / rows;
     final grid = Paint()
       ..color = RC.line.withValues(alpha: 0.5)
       ..strokeWidth = 1;
-    for (var r = 0; r <= 4; r++) {
+    for (var r = 0; r <= rows; r++) {
       canvas.drawLine(Offset(0, r * rowH), Offset(size.width, r * rowH), grid);
     }
     for (final seg in s) {
       final x0 = (seg.start.millisecondsSinceEpoch - t0) / span * size.width;
       final x1 = (seg.end.millisecondsSinceEpoch - t0) / span * size.width;
-      final row = _row(seg.stage);
+      final row = rowOf(seg.stage);
       final rect = RRect.fromRectAndRadius(
           Rect.fromLTRB(
               x0, row * rowH + 3, max(x0 + 2, x1), (row + 1) * rowH - 3),

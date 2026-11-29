@@ -1219,7 +1219,7 @@ class _StageLegend extends StatelessWidget {
     final items = [
       (1, st.deep),
       (2, st.light),
-      (4, st.rem),
+      if (st.rem.inMinutes > 0) (4, st.rem),
       (3, st.awake),
     ];
     return Wrap(spacing: 14, runSpacing: 6, children: [
@@ -1384,15 +1384,22 @@ class _SleepGraphPainter extends CustomPainter {
 
     const hrH = 58.0; // top strip for the HR line
     final laneTop = hrH + 8;
-    final laneH = (size.height - laneTop) / 4;
+    final hasRem = night.any((s) => s.stage == 4);
+    final lanes = hasRem ? 4 : 3;
+    int laneFor(int stage) => hasRem
+        ? (_laneOf[stage] ?? 2)
+        : switch (stage) { 3 => 0, 1 => 2, _ => 1 };
+    final laneH = (size.height - laneTop) / lanes;
 
     // lane guide lines + labels
     final guide = Paint()
       ..color = RC.line.withValues(alpha: 0.5)
       ..strokeWidth = 1;
-    const labels = ['Awake', 'REM', 'Light', 'Deep'];
+    final labels = hasRem
+        ? const ['Awake', 'REM', 'Light', 'Deep']
+        : const ['Awake', 'Light', 'Deep'];
     final tp = TextPainter(textDirection: TextDirection.ltr);
-    for (var i = 0; i < 4; i++) {
+    for (var i = 0; i < lanes; i++) {
       final y = laneTop + i * laneH;
       canvas.drawLine(Offset(0, y), Offset(size.width, y), guide);
       tp.text = TextSpan(
@@ -1404,7 +1411,7 @@ class _SleepGraphPainter extends CustomPainter {
 
     // stage blocks
     for (final s in night) {
-      final lane = _laneOf[s.stage] ?? 2;
+      final lane = laneFor(s.stage);
       final r = RRect.fromRectAndRadius(
           Rect.fromLTRB(x(s.start), laneTop + lane * laneH + laneH * 0.22,
               x(s.end), laneTop + lane * laneH + laneH * 0.78),
@@ -1505,8 +1512,10 @@ class SleepDetailPage extends StatelessWidget {
                 child: Column(children: [
                   _stageRow(1, st.deep, st.inBed),
                   const Divider(color: RC.line, height: 22),
-                  _stageRow(4, st.rem, st.inBed),
-                  const Divider(color: RC.line, height: 22),
+                  if (st.rem.inMinutes > 0) ...[
+                    _stageRow(4, st.rem, st.inBed),
+                    const Divider(color: RC.line, height: 22),
+                  ],
                   _stageRow(2, st.light, st.inBed),
                   const Divider(color: RC.line, height: 22),
                   _stageRow(3, st.awake, st.inBed),
@@ -1539,10 +1548,12 @@ class SleepDetailPage extends StatelessWidget {
               Padding(
                 padding: const EdgeInsets.only(top: 14, left: 4, right: 4),
                 child: Text(
-                    'Stages are estimated from motion only. Unlike a watch, this '
-                    'ring can\'t use heart/breathing rate, so REM reads low and '
-                    'Light is overstated; Deep, onset and wake are tuned to match '
-                    'a reference night. Pre-sleep time is trimmed to sleep onset.',
+                    'Sleep and wake times come from the ring\'s own asleep '
+                    'detection and match a reference watch within about 10 '
+                    'minutes. Deep and Light are rough estimates (movement plus '
+                    'heart rate); the ring can\'t detect REM, so it isn\'t '
+                    'shown. Brief movements count as light sleep; the ring '
+                    'reporting you awake for 10 minutes or more counts as awake.',
                     style: Txt.small.copyWith(color: RC.faint)),
               ),
             ],

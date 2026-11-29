@@ -33,6 +33,155 @@ class _StageMap {
 /// HEURISTIC — tuned to real nights; a manual bed/wake override can refine it.
 List<SleepSegment> lastNightSegments(List<SleepSegment> allRaw,
     [List<SR116Reading> hrAll = const []]) {
+  if (allRaw.any((s) => s.stage & 0x100 != 0)) {
+    return _flaggedNight(allRaw, hrAll);
+  }
+  return _legacyNight(allRaw, hrAll);
+}
+
+/// Last night from records that carry the ring's own asleep flag (V132+).
+///
+/// Each 5-minute record is `class | flag << 4 | 0x100`:
+///   flag 0 = asleep, 1 = brief movement, 2 = awake (the ring logs all day);
+///   class 4 = deeper/stiller sleep, 3 = lighter (only meaningful when asleep).
+///
+/// Checked against a reference watch (2026-11-29): the flag puts sleep at
+/// 1:30–9:05 vs the watch's 1:22–9:17. Stage detail is much weaker — the
+/// ring's class 4 overstates deep sleep about 2x and it has no REM signal,
+/// and 5-minute heart rate did not recover REM (best rules ~54% agreement vs
+/// 52% for "all light"). So:
+///   * the session is the ring's asleep run (awake stretches > 30 min split
+///     sessions; the longest session ending in the last 24 h is "last night");
+///   * Deep = class 4 with heart rate near the night's low (trims the
+///     overstatement), everything else asleep = Light, no REM;
+///   * Awake = the ring's explicit awake flag for 10+ minutes, or 30+ minutes
+///     of continuous movement; shorter blips are tossing and turning (Light).
+List<SleepSegment> _flaggedNight(
+    List<SleepSegment> allRaw, List<SR116Reading> hrAll) {
+  final segs = [
+    for (final s in allRaw)
+      if (s.stage & 0x100 != 0) s
+  ]..sort((a, b) => a.start.compareTo(b.start));
+  if (segs.isEmpty) return const [];
+  int flag(SleepSegment s) => (s.stage >> 4) & 0xf;
+  int cls(SleepSegment s) => s.stage & 0xf;
+
+  // Sessions = spans from a first to a last asleep record, split wherever
+  // more than 30 minutes pass between asleep records.
+  final sessions = <(int, int)>[];
+  int? first, last;
+  for (var i = 0; i < segs.length; i++) {
+    if (flag(segs[i]) != 0) continue;
+    if (first != null &&
+        segs[i].start.difference(segs[last!].end).inMinutes > 30) {
+      sessions.add((first, last));
+      first = null;
+    }
+    first ??= i;
+    last = i;
+  }
+  if (first != null) sessions.add((first, last!));
+  if (sessions.isEmpty) return const [];
+  int asleepMin((int, int) r) {
+    var m = 0;
+    for (var i = r.$1; i <= r.$2; i++) {
+      if (flag(segs[i]) == 0) m += segs[i].duration.inMinutes;
+    }
+    return m;
+  }
+
+  // "Last night" = the longest session that ended in the past 24 hours.
+  final newest = segs.last.end;
+  (int, int)? pick;
+  var best = 0;
+  for (final r in sessions) {
+    if (newest.difference(segs[r.$2].end).inHours >= 24) continue;
+    final m = asleepMin(r);
+    if (m > best) {
+      best = m;
+      pick = r;
+    }
+  }
+  if (pick == null || best < 30) return const [];
+  final night = segs.sublist(pick.$1, pick.$2 + 1);
+
+  // Heart-rate context for trimming "deep".
+  final hr = [
+    for (final r in hrAll)
+      if (r.value >= 35 &&
+          r.value <= 130 &&
+          !r.at.isBefore(night.first.start.subtract(const Duration(minutes: 8))) &&
+          !r.at.isAfter(night.last.end))
+        r
+  ]..sort((a, b) => a.at.compareTo(b.at));
+  int? baseline;
+  if (hr.length >= 6) {
+    final vs = [for (final r in hr) r.value]..sort();
+    baseline = vs[(vs.length * 0.1).floor().clamp(0, vs.length - 1)];
+  }
+  int? nearHr(DateTime t) {
+    SR116Reading? bestR;
+    var bd = 1 << 30;
+    for (final r in hr) {
+      final d = r.at.difference(t).inSeconds.abs();
+      if (d < bd) {
+        bd = d;
+        bestR = r;
+      }
+    }
+    return bestR != null && bd <= 600 ? bestR.value : null;
+  }
+
+  final out = <SleepSegment>[];
+  for (var i = 0; i < night.length; i++) {
+    final s = night[i];
+    if (i > 0 && s.start.difference(night[i - 1].end).inMinutes >= 7) {
+      // Missing records inside the session: the ring was still in its sleep
+      // run, so treat the hole as light sleep.
+      out.add(SleepSegment(night[i - 1].end, s.start, 2));
+    }
+    int canon;
+    if (flag(s) != 0) {
+      // Awake = the ring's explicit awake flag for 10+ minutes (2 records in
+      // a row), or 30+ minutes of continuous movement. Anything shorter is
+      // tossing and turning. (Against the watch: 10 min / 1 awakening, same
+      // as the watch; counting every 10-minute movement run gave 65 min.)
+      final awake2 = flag(s) == 2 &&
+          ((i > 0 && flag(night[i - 1]) == 2) ||
+              (i + 1 < night.length && flag(night[i + 1]) == 2));
+      var a = i, z = i;
+      while (a > 0 && flag(night[a - 1]) != 0) {
+        a--;
+      }
+      while (z + 1 < night.length && flag(night[z + 1]) != 0) {
+        z++;
+      }
+      canon = (awake2 || z - a + 1 >= 6) ? 3 : 2;
+    } else if (cls(s) == 4) {
+      final h = nearHr(s.start);
+      canon = (baseline == null || h == null || h <= baseline + 3) ? 1 : 2;
+    } else {
+      canon = 2;
+    }
+    out.add(SleepSegment(s.start, s.end, canon));
+  }
+  final merged = <SleepSegment>[];
+  for (final s in out) {
+    if (merged.isNotEmpty &&
+        merged.last.stage == s.stage &&
+        s.start.difference(merged.last.end).inMinutes.abs() <= 1) {
+      final p = merged.removeLast();
+      merged.add(SleepSegment(p.start, s.end, s.stage));
+    } else {
+      merged.add(s);
+    }
+  }
+  return merged;
+}
+
+/// Older records without the asleep flag (motion level only).
+List<SleepSegment> _legacyNight(
+    List<SleepSegment> allRaw, List<SR116Reading> hrAll) {
   if (allRaw.isEmpty) return const [];
   final segs = [...allRaw]..sort((a, b) => a.start.compareTo(b.start));
   // 1. Most recent contiguous session.

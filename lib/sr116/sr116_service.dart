@@ -1792,7 +1792,10 @@ class SR116Service extends ChangeNotifier {
     for (var o = 0; o + 8 <= b.length; o += 8) {
       final ts = b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24);
       if (ts < store.ringHistCutoff) continue; // UTC-stamped (pre-switch)
-      recs.add([ts, b[o + 6]]); // raw motion level
+      // Keep both bytes: low nibble = byte 6 (ring's stage class), next
+      // nibble = byte 7 (ring's asleep flag: 0 asleep, 1 brief movement,
+      // 2 awake). 0x100 marks records that carry the flag.
+      recs.add([ts, (b[o + 6] & 0xf) | ((b[o + 7] & 0xf) << 4) | 0x100]);
     }
     recs.sort((x, y) => x[0].compareTo(y[0]));
     // Keep each 5-min record as its own segment (raw motion) so the staging
