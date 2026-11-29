@@ -97,7 +97,7 @@ class _SR116ShellState extends State<SR116Shell> with WidgetsBindingObserver {
                   NavigationDestination(
                       icon: Icon(Icons.mic_none_rounded),
                       selectedIcon: Icon(Icons.mic_rounded),
-                      label: 'Record'),
+                      label: 'Voice'),
                   NavigationDestination(
                       icon: Icon(Icons.tune_rounded), label: 'Settings'),
                 ],
@@ -184,11 +184,24 @@ class _Header extends StatelessWidget {
 }
 
 class _StatusLine extends StatelessWidget {
-  const _StatusLine();
+  const _StatusLine({this.measurementsOnly = false});
+
+  /// On the Health tab only show measurement progress/results, not unrelated
+  /// status such as recording sync messages.
+  final bool measurementsOnly;
   @override
   Widget build(BuildContext context) {
     final svc = context.watch<SR116Service>();
     if (svc.lastMessage.isEmpty) return const SizedBox.shrink();
+    if (measurementsOnly) {
+      final m = svc.lastMessage.toLowerCase();
+      final relevant = svc.status == SR116Status.measuring ||
+          m.contains('heart rate') ||
+          m.contains('blood oxygen') ||
+          m.contains('measur') ||
+          m.contains('spo2');
+      if (!relevant) return const SizedBox.shrink();
+    }
     return Padding(
       padding: const EdgeInsets.only(top: 12),
       child: Text(svc.lastMessage, style: Txt.small),
@@ -216,8 +229,9 @@ class _RecordTab extends StatelessWidget {
           physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.fromLTRB(20, 0, 20, 32),
           children: [
-            const _Header(eyebrow: 'SR116 Recorder', title: 'Recordings'),
+            const _Header(eyebrow: 'Ring', title: 'Voice'),
             const SizedBox(height: 24),
+            const _AssistantCard(),
             RCard(
               onTap: syncing ? null : () => svc.syncRecordings(),
               padding: const EdgeInsets.all(22),
@@ -249,7 +263,8 @@ class _RecordTab extends StatelessWidget {
                       Text(
                           !store.isPaired
                               ? 'Go to Settings → Pair a ring to get started.'
-                              : '4-tap the ring to record (green LED), then sync.',
+                              : 'Recordings made on the ring arrive here '
+                                  'automatically. Tap to sync now.',
                           style: Txt.small),
                     ],
                   ),
@@ -257,18 +272,31 @@ class _RecordTab extends StatelessWidget {
               ]),
             ),
             const _StatusLine(),
+            const SizedBox(height: 14),
+            const _GestureCard(),
             SectionTitle('Recordings',
                 trailing: store.recordings.isEmpty
                     ? null
-                    : Builder(builder: (_) {
+                    : Builder(builder: (ctx) {
                         final t = store.recordings
                             .fold<double>(0, (s, r) => s + r.durationSec)
                             .round();
                         final mmss = t >= 3600
                             ? '${t ~/ 3600}h ${(t % 3600) ~/ 60}m'
                             : '${t ~/ 60}m ${t % 60}s';
-                        return Text('${store.recordings.length} · $mmss',
-                            style: Txt.small);
+                        final short = store.shortClips(_shortClipSec).length;
+                        return Row(mainAxisSize: MainAxisSize.min, children: [
+                          Text('${store.recordings.length} · $mmss',
+                              style: Txt.small),
+                          if (short > 0)
+                            TextButton(
+                              style: TextButton.styleFrom(
+                                  visualDensity: VisualDensity.compact,
+                                  foregroundColor: _accent),
+                              onPressed: () => _confirmCleanUp(ctx, short),
+                              child: const Text('Clean up'),
+                            ),
+                        ]);
                       })),
             if (store.recordings.isEmpty)
               Padding(
@@ -277,7 +305,7 @@ class _RecordTab extends StatelessWidget {
                     child: Text('No recordings yet.', style: Txt.small)),
               )
             else
-              ...store.recordings.map((r) => _RecordingCard(rec: r)),
+              ..._groupedRecordings(store),
           ],
         ),
         ),
@@ -287,7 +315,7 @@ class _RecordTab extends StatelessWidget {
 }
 
 class _RecordingCard extends StatefulWidget {
-  const _RecordingCard({required this.rec});
+  const _RecordingCard({super.key, required this.rec});
   final SR116Recording rec;
   @override
   State<_RecordingCard> createState() => _RecordingCardState();
@@ -334,71 +362,90 @@ class _RecordingCardState extends State<_RecordingCard> {
   @override
   Widget build(BuildContext context) {
     final r = widget.rec;
-    final d = r.recordedAt;
-    final when = '${d.year}-${_2(d.month)}-${_2(d.day)}  ${_2(d.hour)}:${_2(d.minute)}';
+    final store = context.watch<SR116Store>();
+    final tags = <String>[
+      _fmtDuration(r.durationSec),
+      if (r.kind == 'ptt') 'Push-to-talk',
+      if (r.kind == 'ring') 'On-ring',
+      if (r.sentToHermes) 'Hermes',
+    ];
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
-      child: RCard(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(children: [
-              InkWell(
-                onTap: _toggle,
-                borderRadius: BorderRadius.circular(30),
-                child: Container(
-                  width: 46,
-                  height: 46,
+      child: Dismissible(
+        key: ValueKey('rec-${r.id}'),
+        direction: DismissDirection.endToStart,
+        background: Container(
+          alignment: Alignment.centerRight,
+          padding: const EdgeInsets.only(right: 24),
+          decoration: BoxDecoration(
+              color: RC.heart.withValues(alpha: 0.18),
+              borderRadius: BorderRadius.circular(22)),
+          child: const Icon(Icons.delete_outline_rounded, color: RC.heart),
+        ),
+        onDismissed: (_) => context.read<SR116Store>().deleteRecording(r),
+        child: RCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(children: [
+                InkWell(
+                  onTap: _toggle,
+                  borderRadius: BorderRadius.circular(30),
+                  child: Container(
+                    width: 46,
+                    height: 46,
+                    decoration: BoxDecoration(
+                        color: _accent.withValues(alpha: 0.15),
+                        shape: BoxShape.circle),
+                    child: Icon(
+                        _playing
+                            ? Icons.stop_rounded
+                            : Icons.play_arrow_rounded,
+                        color: _accent,
+                        size: 28),
+                  ),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(_fmtClock(r.recordedAt, store.is24h),
+                          style: Txt.h2.copyWith(fontSize: 16)),
+                      const SizedBox(height: 2),
+                      Text(tags.join(' · '), style: Txt.small),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  icon: _transcribing
+                      ? const SizedBox.square(
+                          dimension: 18,
+                          child: CircularProgressIndicator(
+                              strokeWidth: 2, color: _accent))
+                      : const Icon(Icons.subtitles_outlined, color: RC.muted),
+                  onPressed: _transcribing ? null : _transcribe,
+                ),
+                IconButton(
+                  icon: const Icon(Icons.delete_outline_rounded,
+                      color: RC.faint),
+                  onPressed: () =>
+                      context.read<SR116Store>().deleteRecording(r),
+                ),
+              ]),
+              if (r.transcript != null && r.transcript!.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(14),
                   decoration: BoxDecoration(
-                      color: _accent.withValues(alpha: 0.15),
-                      shape: BoxShape.circle),
-                  child: Icon(
-                      _playing
-                          ? Icons.stop_rounded
-                          : Icons.play_arrow_rounded,
-                      color: _accent,
-                      size: 28),
+                      color: RC.cardHi,
+                      borderRadius: BorderRadius.circular(14)),
+                  child: Text(r.transcript!, style: Txt.body),
                 ),
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(when, style: Txt.h2.copyWith(fontSize: 16)),
-                    const SizedBox(height: 2),
-                    Text('${r.durationSec.toStringAsFixed(1)} s',
-                        style: Txt.small),
-                  ],
-                ),
-              ),
-              IconButton(
-                icon: _transcribing
-                    ? const SizedBox.square(
-                        dimension: 18,
-                        child: CircularProgressIndicator(
-                            strokeWidth: 2, color: _accent))
-                    : const Icon(Icons.subtitles_outlined, color: RC.muted),
-                onPressed: _transcribing ? null : _transcribe,
-              ),
-              IconButton(
-                icon: const Icon(Icons.delete_outline_rounded, color: RC.faint),
-                onPressed: () =>
-                    context.read<SR116Store>().deleteRecording(r),
-              ),
-            ]),
-            if (r.transcript != null && r.transcript!.isNotEmpty) ...[
-              const SizedBox(height: 12),
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                    color: RC.cardHi,
-                    borderRadius: BorderRadius.circular(14)),
-                child: Text(r.transcript!, style: Txt.body),
-              ),
+              ],
             ],
-          ],
+          ),
         ),
       ),
     );
@@ -444,6 +491,7 @@ class _HealthTab extends StatelessWidget {
             const SizedBox(height: 24),
             _InsightsCard(HealthInsights.compute(store)),
             const SizedBox(height: 16),
+            const _LastNightCard(),
             Row(children: [
               Expanded(
                 child: _MetricCard(
@@ -471,7 +519,7 @@ class _HealthTab extends StatelessWidget {
                 ),
               ),
             ]),
-            const _StatusLine(),
+            const _StatusLine(measurementsOnly: true),
             if (hr.length > 1) ...[
               SectionTitle('Heart rate',
                   trailing: Text('${hr.length} readings', style: Txt.small)),
@@ -1509,24 +1557,8 @@ class _ActivityTab extends StatelessWidget {
   const _ActivityTab();
   @override
   Widget build(BuildContext context) {
-    final svc = context.watch<SR116Service>();
     final store = context.watch<SR116Store>();
-    final busy = svc.status == SR116Status.measuring;
     final a = store.activity;
-    final night = lastNightSegments(store.sleep, store.heartRate);
-    List<SR116Reading> inNight(List<SR116Reading> all) {
-      if (night.isEmpty) return const [];
-      final s = night.first.start, e = night.last.end;
-      final out = [
-        for (final r in all)
-          if (!r.at.isBefore(s) && !r.at.isAfter(e)) r
-      ];
-      out.sort((a, b) => a.at.compareTo(b.at));
-      return out;
-    }
-
-    final nightHr = inNight(store.heartRate);
-    final nightSpo2 = inNight(store.spo2);
     final goal = store.stepGoal;
     return GlowBackground(
       tint: RC.activity,
@@ -1563,7 +1595,7 @@ class _ActivityTab extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      _stat('Distance',
+                      _stat('Distance (est.)',
                           '${(store.todayDistanceM / 1000).toStringAsFixed(2)} km',
                           RC.oxygen),
                       const SizedBox(height: 14),
@@ -1575,50 +1607,12 @@ class _ActivityTab extends StatelessWidget {
                 ),
               ]),
             ),
-            const SizedBox(height: 14),
-            FilledButton.tonalIcon(
-              style: FilledButton.styleFrom(
-                  backgroundColor: RC.activity.withValues(alpha: 0.15),
-                  foregroundColor: RC.activity,
-                  minimumSize: const Size.fromHeight(48)),
-              onPressed: busy ? null : () => svc.refreshActivity(),
-              icon: const Icon(Icons.refresh_rounded),
-              label: const Text('Refresh activity'),
-            ),
-            const _StatusLine(),
-            SectionTitle('Last night',
-                trailing: night.isEmpty
-                    ? null
-                    : Text('Tap for details',
-                        style: Txt.small.copyWith(color: RC.sleep))),
-            RCard(
-              onTap: night.isEmpty
-                  ? null
-                  : () => Navigator.of(context).push(MaterialPageRoute(
-                      builder: (_) =>
-                          SleepDetailPage(night, nightHr, nightSpo2))),
-              child: night.isEmpty
-                  ? SizedBox(
-                      height: 90,
-                      child: Center(
-                          child: Text('Wear the ring overnight to see sleep.',
-                              style: Txt.small)))
-                  : Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        _SleepSummaryLine(night),
-                        const SizedBox(height: 14),
-                        Hypnogram(night, height: 120),
-                        const SizedBox(height: 8),
-                        _StageLegend(night),
-                      ],
-                    ),
-            ),
             Padding(
               padding: const EdgeInsets.only(top: 12),
               child: Text(
-                  'Distance & calories are reported by the ring (distance in m, '
-                  'calories from its stored profile). Walk and refresh to update.',
+                  'Pull down to refresh. Distance is an estimate: the ring '
+                  'multiplies steps by a stride length from your body profile, '
+                  'and hand movement can count as steps.',
                   style: Txt.small.copyWith(color: RC.faint)),
             ),
           ],
@@ -1722,106 +1716,20 @@ class _SettingsTab extends StatelessWidget {
                 icon: const Icon(Icons.add_link_rounded),
                 label: const Text('Pair a ring'),
               ),
-            if (store.isPaired) ...[
-              const SectionTitle('Ring'),
-              RCard(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                child: Column(children: [
-                  ListTile(
-                    leading: const Icon(Icons.restart_alt_rounded, color: RC.muted),
-                    title: const Text('Reboot ring', style: Txt.body),
-                    enabled: svc.isConnected,
-                    onTap: () => svc.rebootRing(),
-                  ),
-                  ListTile(
-                    leading: const Icon(Icons.link_off_rounded, color: RC.muted),
-                    title: const Text('Forget ring', style: Txt.body),
-                    subtitle: Text('Unpair; you can pair again any time',
-                        style: Txt.small),
-                    onTap: () => svc.forgetRing(),
-                  ),
-                  ListTile(
-                    leading: const Icon(Icons.delete_forever_rounded,
-                        color: RC.heart),
-                    title: Text('Factory reset',
-                        style: Txt.body.copyWith(color: RC.heart)),
-                    subtitle: Text('Saves everything first, then wipes the ring',
-                        style: Txt.small),
-                    onTap: () => _confirmFactoryReset(context),
-                  ),
-                ]),
-              ),
-            ],
-            const SectionTitle('Body profile'),
-            const _ProfileCard(),
-            const SectionTitle('Preferences'),
+            const SectionTitle('Voice & assistant'),
             RCard(
               padding: const EdgeInsets.symmetric(horizontal: 16),
               child: Column(children: [
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   activeThumbColor: _accent,
-                  title: const Text('Auto-transcribe on sync', style: Txt.body),
-                  subtitle: Text('Transcribe each recording as it arrives',
-                      style: Txt.small),
-                  value: context.watch<SR116Store>().autoTranscribe,
-                  onChanged: (v) =>
-                      context.read<SR116Store>().setAutoTranscribe(v),
-                ),
-                const Divider(color: RC.line, height: 1),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  activeThumbColor: RC.heart,
-                  title: const Text('Auto heart rate (every 5 min)',
-                      style: Txt.body),
+                  title: const Text('Push-to-talk (ring mic)', style: Txt.body),
                   subtitle: Text(
-                      svc.isConnected
-                          ? 'Ring measures HR all day on its own'
-                          : 'Applies next time the ring connects',
-                      style: Txt.small),
-                  value: context.watch<SR116Store>().autoHr,
-                  onChanged: (v) => svc.setAutoHeartRate(v),
-                ),
-                const Divider(color: RC.line, height: 1),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  activeThumbColor: _accent,
-                  title: const Text('Background sync', style: Txt.body),
-                  subtitle: Text(
-                      'Keep syncing with the app closed (shows a notification; '
-                      'uses more battery)',
-                      style: Txt.small),
-                  value: context.watch<SR116Store>().backgroundSync,
-                  onChanged: (v) {
-                    context.read<SR116Store>().setBackgroundSync(v);
-                    svc.applyBackgroundSync();
-                  },
-                ),
-                const Divider(color: RC.line, height: 1),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  activeThumbColor: _accent,
-                  title: const Text('Ring-mic push-to-talk (experimental)',
-                      style: Txt.body),
-                  subtitle: Text(
-                      'Hold the ring to record with its mic, release to stop. '
-                      'Probe mode: logs everything the ring sends.',
+                      'Hold the ring and talk; release to stop. Audio streams '
+                      'live from the ring\'s mic and is saved as a clip.',
                       style: Txt.small),
                   value: svc.ringMicPtt,
                   onChanged: (v) => svc.setRingMicPtt(v),
-                ),
-                const Divider(color: RC.line, height: 1),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  activeThumbColor: _accent,
-                  title: const Text('Ring tap remote (experimental)',
-                      style: Txt.body),
-                  subtitle: Text(
-                      'V132 gestures: 1 tap / 2 taps send media/scroll keys to '
-                      'the phone (Bluetooth HID). 4 taps still records.',
-                      style: Txt.small),
-                  value: context.watch<SR116Store>().tapRemote,
-                  onChanged: (v) => svc.setTapRemote(v),
                 ),
                 const Divider(color: RC.line, height: 1),
                 SwitchListTile(
@@ -1885,69 +1793,73 @@ class _SettingsTab extends StatelessWidget {
                       ? null
                       : () => _pairHermesDialog(context, svc),
                 ),
-                if (svc.hermesStage != HermesStage.idle)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: Row(children: [
-                      if (svc.hermesBusy)
-                        const Padding(
-                          padding: EdgeInsets.only(right: 10),
-                          child: SizedBox(
-                              width: 14,
-                              height: 14,
-                              child: CircularProgressIndicator(
-                                  strokeWidth: 2, color: _accent)),
-                        ),
-                      Text(hermesStageLabel(svc.hermesStage),
-                          style: Txt.small.copyWith(
-                              color: svc.hermesStage == HermesStage.failed
-                                  ? RC.heart
-                                  : RC.text)),
-                    ]),
-                  ),
-                if (svc.hermesError != null)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: Text(svc.hermesError!,
-                        style: Txt.small.copyWith(color: RC.heart)),
-                  ),
-                if (svc.hermesTranscript != null || svc.hermesResponse != null)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 12),
-                    child: SelectableText(
-                        'You: ${svc.hermesTranscript ?? ''}\n'
-                        'Hermes: ${svc.hermesResponse ?? ''}',
-                        style: Txt.small.copyWith(color: RC.text)),
-                  ),
-                if (svc.hermesEnrolled == true)
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: TextButton.icon(
-                      onPressed: svc.hermesBusy
-                          ? null
-                          : () async {
-                              final r = await svc.hermesSelfTest();
-                              if (!context.mounted) return;
-                              showDialog<void>(
-                                context: context,
-                                builder: (ctx) => AlertDialog(
-                                  title: const Text('Security self-test'),
-                                  content: Text(r),
-                                  actions: [
-                                    TextButton(
-                                        onPressed: () => Navigator.pop(ctx),
-                                        child: const Text('OK')),
-                                  ],
-                                ),
-                              );
-                            },
-                      icon: const Icon(Icons.verified_user_outlined, size: 18),
-                      label: const Text('Run security self-test'),
-                    ),
-                  ),
+                const Divider(color: RC.line, height: 1),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  activeThumbColor: _accent,
+                  title: const Text('Auto-transcribe on sync', style: Txt.body),
+                  subtitle: Text('Transcribe each recording as it arrives',
+                      style: Txt.small),
+                  value: context.watch<SR116Store>().autoTranscribe,
+                  onChanged: (v) =>
+                      context.read<SR116Store>().setAutoTranscribe(v),
+                ),
               ]),
             ),
-            const SectionTitle('Ring settings'),
+            const SectionTitle('Gestures'),
+            RCard(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Column(children: [
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  activeThumbColor: _accent,
+                  title: const Text('Tap to scroll', style: Txt.body),
+                  subtitle: Text(
+                      '1 tap swipes to the next video or page, 2 taps go back. '
+                      'Works in any app that scrolls.',
+                      style: Txt.small),
+                  value: context.watch<SR116Store>().tapRemote,
+                  onChanged: (v) => svc.setTapRemote(v),
+                ),
+              ]),
+            ),
+            const SizedBox(height: 12),
+            const _GestureCard(initiallyExpanded: true),
+            const SectionTitle('Health & sync'),
+            RCard(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Column(children: [
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  activeThumbColor: RC.heart,
+                  title: const Text('Auto heart rate (every 5 min)',
+                      style: Txt.body),
+                  subtitle: Text(
+                      svc.isConnected
+                          ? 'Ring measures HR all day on its own'
+                          : 'Applies next time the ring connects',
+                      style: Txt.small),
+                  value: context.watch<SR116Store>().autoHr,
+                  onChanged: (v) => svc.setAutoHeartRate(v),
+                ),
+                const Divider(color: RC.line, height: 1),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  activeThumbColor: _accent,
+                  title: const Text('Background sync', style: Txt.body),
+                  subtitle: Text(
+                      'Keep syncing with the app closed (shows a notification; '
+                      'uses more battery)',
+                      style: Txt.small),
+                  value: context.watch<SR116Store>().backgroundSync,
+                  onChanged: (v) {
+                    context.read<SR116Store>().setBackgroundSync(v);
+                    svc.applyBackgroundSync();
+                  },
+                ),
+              ]),
+            ),
+            const SizedBox(height: 12),
             RCard(
               child: Column(children: [
                 // Daily step goal
@@ -2012,9 +1924,54 @@ class _SettingsTab extends StatelessWidget {
                   ),
               ]),
             ),
-            const SectionTitle('Firmware'),
+            const SectionTitle('Body profile'),
+            const _ProfileCard(),
+            if (store.isPaired) ...[
+              const SectionTitle('Ring'),
+              RCard(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                child: Column(children: [
+                  ListTile(
+                    leading: const Icon(Icons.restart_alt_rounded, color: RC.muted),
+                    title: const Text('Reboot ring', style: Txt.body),
+                    enabled: svc.isConnected,
+                    onTap: () => svc.rebootRing(),
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.link_off_rounded, color: RC.muted),
+                    title: const Text('Forget ring', style: Txt.body),
+                    subtitle: Text('Unpair; you can pair again any time',
+                        style: Txt.small),
+                    onTap: () => svc.forgetRing(),
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.delete_forever_rounded,
+                        color: RC.heart),
+                    title: Text('Factory reset',
+                        style: Txt.body.copyWith(color: RC.heart)),
+                    subtitle: Text('Saves everything first, then wipes the ring',
+                        style: Txt.small),
+                    onTap: () => _confirmFactoryReset(context),
+                  ),
+                ]),
+              ),
+            ],
+            const SectionTitle('Advanced'),
             RCard(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+              child: Theme(
+                data: Theme.of(context)
+                    .copyWith(dividerColor: Colors.transparent),
+                child: ExpansionTile(
+                  title: const Text('Firmware & diagnostics', style: Txt.body),
+                  subtitle: Text('Firmware info, protocol probes, flashing',
+                      style: Txt.small),
+                  iconColor: RC.muted,
+                  collapsedIconColor: RC.muted,
+                  childrenPadding: const EdgeInsets.fromLTRB(12, 4, 12, 16),
+                  expandedCrossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 if (store.devFw == null)
                   Text('Connect the ring once to read its firmware.',
                       style: Txt.small)
@@ -2110,10 +2067,37 @@ class _SettingsTab extends StatelessWidget {
                             color: RC.text, fontFamily: 'monospace')),
                   ),
               ]),
-            ),
-            const SectionTitle('Firmware flash (danger zone)'),
-            RCard(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                if (svc.hermesEnrolled == true)
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      onPressed: svc.hermesBusy
+                          ? null
+                          : () async {
+                              final r = await svc.hermesSelfTest();
+                              if (!context.mounted) return;
+                              showDialog<void>(
+                                context: context,
+                                builder: (ctx) => AlertDialog(
+                                  title: const Text('Security self-test'),
+                                  content: Text(r),
+                                  actions: [
+                                    TextButton(
+                                        onPressed: () => Navigator.pop(ctx),
+                                        child: const Text('OK')),
+                                  ],
+                                ),
+                              );
+                            },
+                      icon: const Icon(Icons.verified_user_outlined, size: 18),
+                      label: const Text('Run security self-test'),
+                    ),
+                  ),
+                    const SizedBox(height: 18),
+                    Text('FIRMWARE FLASH (DANGER ZONE)',
+                        style: Txt.eyebrow.copyWith(color: RC.heart)),
+                    const SizedBox(height: 10),
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text(
                     'Flashes sr116_fw.bin from the app\'s files folder over SUOTA '
                     '(LoraFit procedure). There is NO way back to the current '
@@ -2175,6 +2159,9 @@ class _SettingsTab extends StatelessWidget {
                         style: Txt.small.copyWith(color: RC.text)),
                   ),
               ]),
+                  ],
+                ),
+              ),
             ),
             const SectionTitle('Privacy'),
             RCard(
@@ -2185,7 +2172,9 @@ class _SettingsTab extends StatelessWidget {
                 Expanded(
                   child: Text(
                       'Recordings, transcription and health data stay on this '
-                      'phone. Audio is never sent to any server.',
+                      'phone. The only audio that leaves it is short '
+                      'push-to-talk clips sent to your own Hermes server, and '
+                      'only while that switch is on.',
                       style: Txt.body),
                 ),
               ]),
@@ -2264,4 +2253,332 @@ class _HermesPairDialogState extends State<_HermesPairDialog> {
           TextButton(onPressed: _submit, child: const Text('Pair')),
         ],
       );
+}
+
+
+// ------------------------------------------------------------ shared helpers
+const double _shortClipSec = 6;
+
+String _fmtClock(DateTime d, bool is24h) {
+  if (is24h) return '${_2(d.hour)}:${_2(d.minute)}';
+  final h = d.hour % 12 == 0 ? 12 : d.hour % 12;
+  return '$h:${_2(d.minute)} ${d.hour < 12 ? 'AM' : 'PM'}';
+}
+
+String _fmtDuration(double sec) {
+  if (sec < 10) return '${sec.toStringAsFixed(1)} s';
+  if (sec < 60) return '${sec.round()} s';
+  final s = sec.round();
+  return '${s ~/ 60}:${_2(s % 60)}';
+}
+
+String _fmtDay(DateTime d) {
+  final now = DateTime.now();
+  final today = DateTime(now.year, now.month, now.day);
+  final day = DateTime(d.year, d.month, d.day);
+  final diff = today.difference(day).inDays;
+  if (diff == 0) return 'Today';
+  if (diff == 1) return 'Yesterday';
+  const wd = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  const mo = [
+    'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'
+  ];
+  return '${wd[d.weekday - 1]}, ${mo[d.month - 1]} ${d.day}'
+      '${d.year == now.year ? '' : ', ${d.year}'}';
+}
+
+/// Recordings newest first, with a small header whenever the day changes.
+List<Widget> _groupedRecordings(SR116Store store) {
+  final recs = [...store.recordings]
+    ..sort((a, b) => b.recordedAt.compareTo(a.recordedAt));
+  final out = <Widget>[];
+  String? lastDay;
+  for (final r in recs) {
+    final day = _fmtDay(r.recordedAt);
+    if (day != lastDay) {
+      out.add(Padding(
+        padding: EdgeInsets.fromLTRB(4, lastDay == null ? 0 : 10, 0, 10),
+        child: Text(day.toUpperCase(), style: Txt.eyebrow),
+      ));
+      lastDay = day;
+    }
+    out.add(_RecordingCard(key: ValueKey('card-${r.id}'), rec: r));
+  }
+  return out;
+}
+
+Future<void> _confirmCleanUp(BuildContext context, int count) async {
+  final store = context.read<SR116Store>();
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('Clean up short clips?'),
+      content: Text(
+          'Deletes $count recording${count == 1 ? '' : 's'} of '
+          '${_shortClipSec.round()} seconds or less (test taps, accidental '
+          'holds). This can\'t be undone.'),
+      actions: [
+        TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel')),
+        TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Delete', style: TextStyle(color: RC.heart))),
+      ],
+    ),
+  );
+  if (ok == true) await store.deleteShortClips(_shortClipSec);
+}
+
+// ------------------------------------------------------------ Hermes card
+/// Hermes on the Voice tab: what the ring/assistant is doing right now, the
+/// latest exchange, and a short history.
+class _AssistantCard extends StatelessWidget {
+  const _AssistantCard();
+
+  @override
+  Widget build(BuildContext context) {
+    final svc = context.watch<SR116Service>();
+    final store = context.watch<SR116Store>();
+    if (!store.hermesEnabled && svc.hermesEnrolled != true) {
+      return const SizedBox.shrink();
+    }
+    final ready = store.hermesEnabled && svc.hermesEnrolled == true;
+    final listening = svc.pttListening;
+    final failed = svc.hermesStage == HermesStage.failed;
+    final String state;
+    if (!ready) {
+      state = svc.hermesEnrolled == true
+          ? 'Off — turn on "Send push-to-talk to Hermes" in Settings'
+          : 'Not paired — pair in Settings → Voice & assistant';
+    } else if (listening) {
+      state = 'Listening… keep holding';
+    } else if (svc.hermesBusy) {
+      state = hermesStageLabel(svc.hermesStage);
+    } else if (failed) {
+      state = svc.hermesError ?? 'Failed';
+    } else {
+      state = svc.ringMicPtt
+          ? 'Hold the ring and talk'
+          : 'Turn on Push-to-talk in Settings to talk from the ring';
+    }
+    final history = svc.hermesHistory;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: RCard(
+        padding: const EdgeInsets.all(20),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            Container(
+              width: 44,
+              height: 44,
+              decoration: BoxDecoration(
+                  color: (listening ? RC.readiness : _accent)
+                      .withValues(alpha: 0.16),
+                  shape: BoxShape.circle),
+              child: svc.hermesBusy
+                  ? const Padding(
+                      padding: EdgeInsets.all(12),
+                      child: CircularProgressIndicator(
+                          strokeWidth: 2.5, color: _accent))
+                  : Icon(
+                      listening
+                          ? Icons.graphic_eq_rounded
+                          : Icons.auto_awesome_rounded,
+                      color: listening ? RC.readiness : _accent),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('Hermes', style: Txt.h2),
+                  const SizedBox(height: 2),
+                  Text(state,
+                      style: Txt.small.copyWith(
+                          color: failed && !listening && !svc.hermesBusy
+                              ? RC.heart
+                              : null)),
+                ],
+              ),
+            ),
+          ]),
+          if (history.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            _exchange(history.first),
+            if (history.length > 1)
+              Theme(
+                data: Theme.of(context)
+                    .copyWith(dividerColor: Colors.transparent),
+                child: ExpansionTile(
+                  tilePadding: EdgeInsets.zero,
+                  childrenPadding: EdgeInsets.zero,
+                  iconColor: RC.muted,
+                  collapsedIconColor: RC.muted,
+                  title: Text('Earlier (${history.length - 1})',
+                      style: Txt.small),
+                  children: [
+                    for (final e in history.skip(1).take(8))
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: _exchange(e, faded: true),
+                      ),
+                  ],
+                ),
+              ),
+          ],
+        ]),
+      ),
+    );
+  }
+
+  Widget _exchange(HermesExchange e, {bool faded = false}) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (e.transcript.isNotEmpty)
+            Align(
+              alignment: Alignment.centerRight,
+              child: Container(
+                margin: const EdgeInsets.only(left: 40, bottom: 8),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                decoration: BoxDecoration(
+                    color: _accent.withValues(alpha: faded ? 0.08 : 0.16),
+                    borderRadius: BorderRadius.circular(16)),
+                child: Text(e.transcript, style: Txt.body),
+              ),
+            ),
+          Container(
+            width: double.infinity,
+            margin: const EdgeInsets.only(right: 24),
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+                color: RC.cardHi, borderRadius: BorderRadius.circular(16)),
+            child: SelectableText(
+                e.response.isEmpty ? '(no reply)' : e.response,
+                style: Txt.body),
+          ),
+        ],
+      );
+}
+
+// ------------------------------------------------------------ gesture guide
+/// What each ring gesture does and what the LED colours mean.
+class _GestureCard extends StatelessWidget {
+  const _GestureCard({this.initiallyExpanded = false});
+  final bool initiallyExpanded;
+
+  @override
+  Widget build(BuildContext context) {
+    final store = context.watch<SR116Store>();
+    final svc = context.watch<SR116Service>();
+    Widget row(IconData icon, String gesture, String what, {Color? color}) =>
+        Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Icon(icon, size: 18, color: color ?? RC.muted),
+            const SizedBox(width: 12),
+            SizedBox(
+                width: 78,
+                child: Text(gesture,
+                    style: Txt.body.copyWith(fontWeight: FontWeight.w600))),
+            Expanded(child: Text(what, style: Txt.small)),
+          ]),
+        );
+    final scroll = store.tapRemote;
+    return RCard(
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+      child: Theme(
+        data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+        child: ExpansionTile(
+          initiallyExpanded: initiallyExpanded,
+          iconColor: RC.muted,
+          collapsedIconColor: RC.muted,
+          title: const Text('Ring gestures & lights', style: Txt.body),
+          childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+          children: [
+            row(
+                Icons.touch_app_outlined,
+                'Hold',
+                svc.ringMicPtt
+                    ? 'Phone connected: talk to the app / Hermes while '
+                        'holding. Phone away: records on the ring until you '
+                        'let go.'
+                    : 'Phone away: records on the ring until you let go. '
+                        '(Turn on Push-to-talk to talk to the app.)'),
+            row(Icons.looks_one_outlined, '1 tap',
+                scroll ? 'Next video / scroll down' : 'Off (Tap to scroll)'),
+            row(Icons.looks_two_outlined, '2 taps',
+                scroll ? 'Previous video / scroll up' : 'Off (Tap to scroll)'),
+            row(Icons.looks_4_outlined, '4 taps',
+                'Start or stop a recording on the ring (up to 30 min)'),
+            const Divider(color: RC.line, height: 12),
+            const SizedBox(height: 8),
+            row(Icons.circle, 'Green', 'Recording on the ring',
+                color: RC.readiness),
+            row(
+                Icons.circle,
+                'Red',
+                'Hold went to the phone; nothing is being recorded on the '
+                    'ring',
+                color: RC.heart),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ------------------------------------------------------------ last night
+class _LastNightCard extends StatelessWidget {
+  const _LastNightCard();
+
+  @override
+  Widget build(BuildContext context) {
+    final store = context.watch<SR116Store>();
+    final night = lastNightSegments(store.sleep, store.heartRate);
+    List<SR116Reading> inNight(List<SR116Reading> all) {
+      if (night.isEmpty) return const [];
+      final s = night.first.start, e = night.last.end;
+      final out = [
+        for (final r in all)
+          if (!r.at.isBefore(s) && !r.at.isAfter(e)) r
+      ];
+      out.sort((a, b) => a.at.compareTo(b.at));
+      return out;
+    }
+
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      SectionTitle('Last night',
+          trailing: night.isEmpty
+              ? null
+              : Text('Tap for details',
+                  style: Txt.small.copyWith(color: RC.sleep))),
+      RCard(
+        onTap: night.isEmpty
+            ? null
+            : () => Navigator.of(context).push(MaterialPageRoute(
+                builder: (_) => SleepDetailPage(
+                    night, inNight(store.heartRate), inNight(store.spo2)))),
+        child: night.isEmpty
+            ? SizedBox(
+                height: 90,
+                child: Center(
+                    child: Text('Wear the ring overnight to see sleep.',
+                        style: Txt.small)))
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _SleepSummaryLine(night),
+                  const SizedBox(height: 14),
+                  Hypnogram(night, height: 120),
+                  const SizedBox(height: 8),
+                  _StageLegend(night),
+                ],
+              ),
+      ),
+      const SizedBox(height: 16),
+    ]);
+  }
 }

@@ -152,6 +152,8 @@ class SR116Service extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// True from the first live audio packet of a hold until release.
+  bool pttListening = false;
   DateTime? _holdAt;
   final List<String> _pttRaw = []; // "ms cmd tot cur hex" per packet in a hold
   bool _pttActive = false;
@@ -193,6 +195,7 @@ class SR116Service extends ChangeNotifier {
       final frames = List<Uint8List>.from(_parser.opusFrames);
       final ts = _parser.firstAudioTimestamp;
       _pttActive = false;
+      pttListening = false;
       debugPrint('SR116 PTT done: ${frames.length} frames, cmds=$_pttCmdCounts');
       if (_pttRaw.isNotEmpty) {
         try {
@@ -206,7 +209,7 @@ class SR116Service extends ChangeNotifier {
         }
       }
       if (frames.isNotEmpty) {
-        final rec = await _decodeAndSave(frames, ts);
+        final rec = await _decodeAndSave(frames, ts, kind: 'ptt');
         await blinkLed(2);
         _set(SR116Status.connected,
             'Saved push-to-talk clip (${(frames.length * 0.02).toStringAsFixed(1)}s).');
@@ -671,6 +674,12 @@ class SR116Service extends ChangeNotifier {
       if (_pttActive && p.cmd != 0x28) {
         final n = (_pttCmdCounts[p.cmd] ?? 0) + 1;
         _pttCmdCounts[p.cmd] = n;
+        if (p.cmd == 0x32 && n == 1) {
+          // First live audio packet: the ring is really listening now.
+          pttListening = true;
+          HermesBridge.instance.vibrate(const [0, 35]);
+          notifyListeners();
+        }
         if (n == 1) {
           final head = p.data.take(24).map((b) => b.toRadixString(16).padLeft(2, '0')).join(' ');
           debugPrint('SR116 PTT first cmd=0x${p.cmd.toRadixString(16)} '
@@ -1053,8 +1062,8 @@ class SR116Service extends ChangeNotifier {
     return h;
   }
 
-  Future<SR116Recording> _decodeAndSave(
-      List<Uint8List> frames, int? tsRaw) async {
+  Future<SR116Recording> _decodeAndSave(List<Uint8List> frames, int? tsRaw,
+      {String kind = 'ring'}) async {
     _set(SR116Status.syncing, 'Decoding ${frames.length} frames…');
     final pcm = <int>[];
     for (final f in frames) {
@@ -1078,6 +1087,7 @@ class SR116Service extends ChangeNotifier {
       recordedAt: recordedAt,
       durationSec: pcm.length / 16000.0,
       wavPath: path,
+      kind: kind,
     );
     store.addRecording(rec);
     // Auto-transcribe in the background (serialized by the transcriber queue);
@@ -1352,6 +1362,7 @@ class SR116Service extends ChangeNotifier {
       hermesStage == HermesStage.transcribing ||
       hermesStage == HermesStage.thinking;
   bool? hermesEnrolled;
+  final List<HermesExchange> hermesHistory = []; // newest first, in memory
   String? hermesTranscript; // most recent
   String? hermesResponse; // most recent
   String? hermesError;
@@ -1420,6 +1431,11 @@ class SR116Service extends ChangeNotifier {
         hermesTranscript = r.transcript;
         hermesResponse = r.response;
         hermesStage = HermesStage.complete;
+        hermesHistory.insert(
+            0, HermesExchange(DateTime.now(), r.transcript, r.response));
+        if (hermesHistory.length > 20) hermesHistory.removeLast();
+        store.markSentToHermes(rec.id);
+        HermesBridge.instance.vibrate(const [0, 30, 90, 30]);
         debugPrint('SR116 HERMES complete');
         notifyListeners();
         if (r.response.isNotEmpty) await HermesBridge.instance.speak(r.response);

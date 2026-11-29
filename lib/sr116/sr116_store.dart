@@ -53,6 +53,8 @@ class SR116Recording {
     required this.wavPath,
     this.transcript,
     this.language,
+    this.kind,
+    this.sentToHermes = false,
   });
 
   final String id;
@@ -62,6 +64,11 @@ class SR116Recording {
   String? transcript;
   String? language;
 
+  /// How it was captured: 'ptt' (live push-to-talk stream) or 'ring'
+  /// (recorded on the ring, pulled by sync). Null for older recordings.
+  final String? kind;
+  bool sentToHermes;
+
   Map<String, dynamic> toJson() => {
         'id': id,
         't': recordedAt.millisecondsSinceEpoch,
@@ -69,6 +76,8 @@ class SR116Recording {
         'wav': wavPath,
         'transcript': transcript,
         'lang': language,
+        if (kind != null) 'kind': kind,
+        if (sentToHermes) 'hermes': true,
       };
 
   static SR116Recording fromJson(Map<String, dynamic> j) => SR116Recording(
@@ -78,6 +87,8 @@ class SR116Recording {
         wavPath: j['wav'],
         transcript: j['transcript'],
         language: j['lang'],
+        kind: j['kind'],
+        sentToHermes: j['hermes'] == true,
       );
 }
 
@@ -440,6 +451,26 @@ class SR116Store extends ChangeNotifier {
       if (await f.exists()) await f.delete();
     } catch (_) {}
     save();
+  }
+
+  void markSentToHermes(String id) {
+    for (final r in recordings) {
+      if (r.id == id) r.sentToHermes = true;
+    }
+    save();
+    notifyListeners();
+  }
+
+  /// Recordings no longer than [maxSec] (test taps, accidental holds).
+  List<SR116Recording> shortClips(double maxSec) =>
+      [for (final r in recordings) if (r.durationSec <= maxSec) r];
+
+  Future<int> deleteShortClips(double maxSec) async {
+    final victims = shortClips(maxSec);
+    for (final r in victims) {
+      await deleteRecording(r);
+    }
+    return victims.length;
   }
 
   void setTranscript(String id, String text, String? lang) {

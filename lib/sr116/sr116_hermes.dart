@@ -20,6 +20,13 @@ String hermesStageLabel(HermesStage s) => switch (s) {
       HermesStage.failed => 'Failed',
     };
 
+class HermesExchange {
+  HermesExchange(this.at, this.transcript, this.response);
+  final DateTime at;
+  final String transcript;
+  final String response;
+}
+
 class HermesResult {
   HermesResult(this.transcript, this.response);
   final String transcript;
@@ -89,6 +96,14 @@ class HermesBridge {
   Future<void> speak(String text) async {
     try {
       await _tts.invokeMethod('speak', {'text': text});
+    } catch (_) {}
+  }
+
+  /// Short haptic cue (works in the background: native notification-usage
+  /// vibration).
+  Future<void> vibrate(List<int> patternMs) async {
+    try {
+      await _tts.invokeMethod('vibrate', {'pattern': patternMs});
     } catch (_) {}
   }
 

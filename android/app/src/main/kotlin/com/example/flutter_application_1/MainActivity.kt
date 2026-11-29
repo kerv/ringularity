@@ -1,6 +1,11 @@
 package com.example.flutter_application_1
 
+import android.content.Context
 import android.content.Intent
+import android.os.Build
+import android.os.VibrationAttributes
+import android.os.VibrationEffect
+import android.os.Vibrator
 import android.provider.Settings
 import android.speech.tts.TextToSpeech
 import java.util.Locale
@@ -74,6 +79,21 @@ class MainActivity : FlutterActivity() {
                 when (call.method) {
                     "speak" -> { speak(call.argument<String>("text") ?: ""); result.success(true) }
                     "stop" -> { tts?.stop(); result.success(true) }
+                    "vibrate" -> {
+                        val pattern = (call.argument<List<Int>>("pattern") ?: listOf(0, 35))
+                            .map { it.toLong() }.toLongArray()
+                        try {
+                            val vib = getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+                            val effect = VibrationEffect.createWaveform(pattern, -1)
+                            if (Build.VERSION.SDK_INT >= 33) {
+                                vib.vibrate(effect, VibrationAttributes.createForUsage(
+                                    VibrationAttributes.USAGE_NOTIFICATION))
+                            } else {
+                                @Suppress("DEPRECATION") vib.vibrate(effect)
+                            }
+                        } catch (_: Exception) {}
+                        result.success(true)
+                    }
                     else -> result.notImplemented()
                 }
             }
