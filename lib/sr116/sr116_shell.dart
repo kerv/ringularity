@@ -1,5 +1,6 @@
 // SR116 recorder-ring experience. Tabs: Record · Health · Activity · Settings.
 // Fully on-device.
+import 'dart:async';
 import 'dart:io';
 import 'dart:math';
 
@@ -324,20 +325,120 @@ class _RecordingCard extends StatefulWidget {
 
 class _RecordingCardState extends State<_RecordingCard> {
   static final AudioPlayer _player = AudioPlayer();
+  /// Id of the recording the shared player is on (playing or paused).
+  static final ValueNotifier<String?> _active = ValueNotifier(null);
   bool _playing = false;
   bool _transcribing = false;
+  Duration _pos = Duration.zero;
+  double? _drag; // seconds, while the user drags the slider
+  StreamSubscription<Duration>? _posSub;
+  StreamSubscription<void>? _doneSub;
+
+  bool get _isActive => _active.value == widget.rec.id;
+
+  @override
+  void initState() {
+    super.initState();
+    _active.addListener(_onActiveChanged);
+    _posSub = _player.onPositionChanged.listen((p) {
+      if (_isActive && mounted && _drag == null) setState(() => _pos = p);
+    });
+    _doneSub = _player.onPlayerComplete.listen((_) {
+      if (!_isActive) return;
+      _active.value = null;
+    });
+  }
+
+  void _onActiveChanged() {
+    if (!mounted) return;
+    if (!_isActive && (_playing || _pos != Duration.zero)) {
+      setState(() {
+        _playing = false;
+        _pos = Duration.zero;
+      });
+    } else {
+      setState(() {});
+    }
+  }
+
+  @override
+  void dispose() {
+    _active.removeListener(_onActiveChanged);
+    _posSub?.cancel();
+    _doneSub?.cancel();
+    super.dispose();
+  }
 
   Future<void> _toggle() async {
-    if (_playing) {
-      await _player.stop();
-      setState(() => _playing = false);
+    if (_isActive) {
+      if (_playing) {
+        await _player.pause();
+      } else {
+        await _player.resume();
+      }
+      setState(() => _playing = !_playing);
       return;
     }
+    await _player.stop();
+    _active.value = widget.rec.id;
     await _player.play(DeviceFileSource(widget.rec.wavPath));
-    setState(() => _playing = true);
-    _player.onPlayerComplete.first.then((_) {
-      if (mounted) setState(() => _playing = false);
-    });
+    if (mounted) setState(() => _playing = true);
+  }
+
+  Future<void> _seekTo(double sec) async {
+    final max = widget.rec.durationSec;
+    final t = sec.clamp(0.0, max > 0.5 ? max - 0.5 : 0.0);
+    await _player.seek(Duration(milliseconds: (t * 1000).round()));
+    if (mounted) setState(() => _pos = Duration(milliseconds: (t * 1000).round()));
+  }
+
+  static String _mmss(double sec) {
+    final s = sec.round();
+    final h = s ~/ 3600, m = (s % 3600) ~/ 60;
+    return h > 0 ? '$h:${_2(m)}:${_2(s % 60)}' : '$m:${_2(s % 60)}';
+  }
+
+  Widget _seekBar() {
+    final dur = widget.rec.durationSec;
+    final cur = (_drag ?? _pos.inMilliseconds / 1000.0).clamp(0.0, dur);
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Row(children: [
+        IconButton(
+          visualDensity: VisualDensity.compact,
+          icon: const Icon(Icons.replay_10_rounded, color: RC.muted),
+          onPressed: () => _seekTo(cur - 10),
+        ),
+        Text(_mmss(cur), style: Txt.small),
+        Expanded(
+          child: SliderTheme(
+            data: SliderTheme.of(context).copyWith(
+                trackHeight: 3,
+                thumbShape:
+                    const RoundSliderThumbShape(enabledThumbRadius: 7),
+                overlayShape:
+                    const RoundSliderOverlayShape(overlayRadius: 14)),
+            child: Slider(
+              value: cur,
+              max: dur <= 0 ? 1 : dur,
+              activeColor: _accent,
+              inactiveColor: RC.line,
+              onChanged: (v) => setState(() => _drag = v),
+              onChangeEnd: (v) async {
+                await _seekTo(v);
+                if (mounted) setState(() => _drag = null);
+              },
+            ),
+          ),
+        ),
+        Text(_mmss(dur), style: Txt.small),
+        IconButton(
+          visualDensity: VisualDensity.compact,
+          icon: const Icon(Icons.forward_30_rounded, color: RC.muted),
+          onPressed: () => _seekTo(cur + 30),
+        ),
+      ]),
+    );
   }
 
   Future<void> _transcribe() async {
@@ -409,7 +510,7 @@ class _RecordingCardState extends State<_RecordingCard> {
                         shape: BoxShape.circle),
                     child: Icon(
                         _playing
-                            ? Icons.stop_rounded
+                            ? Icons.pause_rounded
                             : Icons.play_arrow_rounded,
                         color: _accent,
                         size: 28),
@@ -443,6 +544,7 @@ class _RecordingCardState extends State<_RecordingCard> {
                       context.read<SR116Store>().deleteRecording(r),
                 ),
               ]),
+              if (_isActive) _seekBar(),
               if (r.transcript != null && r.transcript!.isNotEmpty) ...[
                 const SizedBox(height: 12),
                 Container(
