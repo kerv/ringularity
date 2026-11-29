@@ -195,6 +195,12 @@ class SR116Service extends ChangeNotifier {
   Future<void> _handlePtt(bool down) async {
     if (down) {
       if (_pttActive) return;
+      if (_syncingRecordings) {
+        // A file is being pulled through the same parser; starting a
+        // push-to-talk now would wipe the frames received so far.
+        debugPrint('SR116 PTT ignored: recordings are syncing');
+        return;
+      }
       _pttActive = true;
       _setLinkFast(true);
       _pttCmdCounts.clear();
@@ -252,9 +258,10 @@ class SR116Service extends ChangeNotifier {
   }
 
   bool get isConnected =>
-      status == SR116Status.connected ||
-      status == SR116Status.syncing ||
-      status == SR116Status.measuring;
+      _write != null &&
+      (status == SR116Status.connected ||
+          status == SR116Status.syncing ||
+          status == SR116Status.measuring);
 
   void _set(SR116Status s, [String? msg]) {
     status = s;
@@ -995,7 +1002,15 @@ class SR116Service extends ChangeNotifier {
       return await _syncRecordingsInner(auto);
     } finally {
       _syncingRecordings = false;
-      if (!_pttActive && !flashing) _setLinkFast(false);
+      if (_write == null) {
+        // Dropped while syncing: never leave a "connected" status behind,
+        // or auto-reconnect would not run.
+        if (status != SR116Status.idle) {
+          _set(SR116Status.idle, 'Disconnected');
+        }
+      } else if (!_pttActive && !flashing) {
+        _setLinkFast(false);
+      }
     }
   }
 
@@ -1044,7 +1059,24 @@ class SR116Service extends ChangeNotifier {
     for (var iter = 0; iter < maxIter; iter++) {
       final frames = await _pullOneFile();
       if (frames.isEmpty) break; // nothing (more) on the ring
+      // The header says how many packets the file has (12 frames each, the
+      // last may be short). Never delete a file we hold less of than that.
+      if (_lastPullComplete &&
+          _audioTotal > 1 &&
+          frames.length < (_audioTotal - 1) * 12) {
+        debugPrint('SR116 pull short: ${frames.length} frames for '
+            '$_audioTotal packets — treating as incomplete');
+        _lastPullComplete = false;
+      }
       if (!_lastPullComplete) {
+        if (_write == null) {
+          // The link dropped mid-transfer. Not a stalled file: stay
+          // "disconnected" so auto-reconnect runs and the sync retries.
+          debugPrint('SR116 pull aborted by disconnect at '
+              'cur=$_audioCur/$_audioTotal — not saved, not cleared');
+          _set(SR116Status.idle, 'Disconnected during transfer');
+          return last;
+        }
         _stalledFilePending = true;
         // Partial transfer: do NOT save (it would duplicate on the next pull,
         // since the ring restarts the file) and do NOT send the 0x36 delete.
@@ -1123,6 +1155,10 @@ class SR116Service extends ChangeNotifier {
             'cur=$_audioCur/$_audioTotal (first cur=$_audioFirstCur), '
             '$n frames');
         break;
+      }
+      if (_write == null) {
+        _lastPullComplete = false;
+        break; // disconnected: nothing more will arrive
       }
       if (n > 0 && headerOk && !reachedEnd &&
           idle > const Duration(milliseconds: 2500)) {
