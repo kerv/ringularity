@@ -59,7 +59,7 @@ class SR116Recording {
 
   final String id;
   final DateTime recordedAt;
-  final double durationSec;
+  double durationSec;
   final String wavPath;
   String? transcript;
   String? language;
@@ -529,6 +529,24 @@ class SR116Store extends ChangeNotifier {
       await deleteRecording(r);
     }
     return victims.length;
+  }
+
+  /// A continuation piece was appended to this recording's WAV.
+  void extendRecording(String id, double addSec) {
+    final r = recordings.firstWhere((x) => x.id == id);
+    r.durationSec += addSec;
+    save();
+    notifyListeners();
+  }
+
+  void appendTranscript(String id, String text) {
+    if (text.trim().isEmpty) return;
+    final r = recordings.firstWhere((x) => x.id == id);
+    final cur = r.transcript ?? '';
+    r.transcript = cur.isEmpty ? text : '$cur $text';
+    r.language ??= 'auto';
+    save();
+    notifyListeners();
   }
 
   void setTranscript(String id, String text, String? lang) {

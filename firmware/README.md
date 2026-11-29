@@ -5,7 +5,8 @@ Dialog-SUOTA-compatible BLE service).
 
 | File | What it is | MD5 |
 |---|---|---|
-| `V135_split.bin` | **Experimental**: V134 + gapless 5-minute file splits for long/all-day recording + 60 s keep-alive watchdog. Reports firmware version 135. | `f14946508af0e100ec0270167278d203` |
+| `V136_keepalive.bin` | **Latest experimental**: V135 + the second keep-alive limit (15 s while audio is active) raised to 60 s. Reports firmware version 136. | `41f29b741cbb08b5d71a677948f48466` |
+| `V135_split.bin` | Experimental: V134 + gapless 5-minute file splits for long/all-day recording + 60 s keep-alive watchdog. Reports firmware version 135. | `f14946508af0e100ec0270167278d203` |
 | `V134_long.bin` | **Latest stable custom build**: V133 + no 30-minute recording limit (records until storage is full, ~1 h). Reports firmware version 134. | `da61d20c357d252d02e079a30f563540` |
 | `V133_4tap.bin` | Custom build: stock V132 + 4-tap recording toggle. Reports firmware version 133. | `0ced341335bf74af5013130e215f2142` |
 | `stock/A5DA1001_V132.bin` | **Not in this repo** (vendor's file; `firmware/stock/` is git-ignored). Vendor firmware V132 for the sister model A5DA1001, exactly as published. Base image for the custom build and the **recovery image** — keep your own copy here. | `67d966cf2f5c5c69395b7251f175d383` |
@@ -14,6 +15,7 @@ Dialog-SUOTA-compatible BLE service).
 | `tools/patch_v133_4tap.py` | Applies the 4-tap patch to an unpacked V132. | |
 | `tools/patch_v134_long.py` | Applies the recording-limit patch to an unpacked V133. | |
 | `tools/patch_v135_split.py` | Applies the split + watchdog patch to an unpacked V134. | |
+| `tools/patch_v136_keepalive.py` | Applies the second keep-alive patch to an unpacked V135. | |
 
 The ring originally shipped with firmware 152 (model A5DAA001). No image of
 that firmware exists, so **there is no way back to it**; V132 is the recovery
@@ -61,8 +63,14 @@ in the background, so the 62-minute storage never fills.
 - The keep-alive watchdog (`0x1000a5c8`) waits 60 s instead of 5 s, so the
   app pings every 20 s instead of every 2 s.
 
-Not yet verified on a ring: that no audio is lost across a split, and that
-files upload while a recording is running.
+Tested on the ring (17-minute recording): files are cut at exactly 5:00
+and upload while the recording continues, at about 1/7 of the idle speed
+(4 min 46 s per 5-minute file against 39 s). Whether a fraction of a second
+is lost at a split is not yet measured.
+
+V135 missed a second watchdog limit: 15 s while audio is active
+(`0x1000a632`). An upload was cancelled 16 s after the app's last ping.
+V136 raises it to 60 s as well; on V135 the app pings every 6 s.
 
 Nothing on the boot path is touched. Do not place code at the end of the app
 image: `0x1003be00` onward is a data/config block, not padding.
@@ -93,7 +101,8 @@ python3 tools/pack_ab202x_pot.py stock/A5DA1001_V132.bin /tmp/v134 \
     -o V134_long.bin --recompute-flash-crcs --version 1.134
 ```
 
-V135 builds on V134 the same way (`patch_v135_split.py`, `--version 1.135`).
+V135 builds on V134 the same way (`patch_v135_split.py`, `--version 1.135`),
+and V136 on V135 (`patch_v136_keepalive.py`, `--version 1.136`).
 
 Always pass `--recompute-flash-crcs` after editing the flash image: the
 unpacker does not check the per-sector CRC table or region CRCs, so an image

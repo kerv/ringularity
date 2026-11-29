@@ -445,14 +445,16 @@ class SR116Service extends ChangeNotifier {
     // App heartbeat (0x3E). Stock firmware arms a 5 s watchdog after the
     // first 0x3E (V132 0x1000a5c8 -> "ble heartbeat timeout") which cancels
     // audio uploads, so it needs a ping every 2 s (LoraFit does the same).
-    // Our V135+ firmware waits 60 s, so one ping every 20 s is enough and
-    // the radio stays quiet in between.
+    // V135 raises that to 60 s, but its second limit (0x1000a632, 15 s while
+    // audio is active) is still stock, so ping every 6 s there. V136 raises
+    // both to 60 s: ping every 20 s.
     _heartbeatTimer?.cancel();
     var beat = 0;
     _heartbeatTimer = Timer.periodic(const Duration(seconds: 2), (_) async {
       if (_write == null) return;
-      final relaxed = (store.devFw ?? fwVersion ?? 0) >= 135;
-      if (relaxed && beat++ % 10 != 0) return;
+      final fw = store.devFw ?? fwVersion ?? 0;
+      final every = fw >= 136 ? 10 : (fw == 135 ? 3 : 1);
+      if (beat++ % every != 0) return;
       try {
         await _write34(sr116AppHeartbeat());
       } catch (_) {}
@@ -1111,13 +1113,17 @@ class SR116Service extends ChangeNotifier {
     final dir = await store.recordingsDir();
     final id = DateTime.now().millisecondsSinceEpoch.toString();
     final path = '${dir.path}/rec_$id.wav';
-    await File(path).writeAsBytes(wav);
     // Use the ring's embedded record-time (6-byte ts, seconds or ms), not now.
     final recordedAt = (tsRaw != null && tsRaw > 0)
         ? (tsRaw > 100000000000
             ? sr116RingTime(tsRaw ~/ 1000)
             : sr116RingTime(tsRaw))
         : DateTime.now();
+    if (kind == 'ring') {
+      final joined = await _appendToPrevious(pcm, wav, recordedAt, path);
+      if (joined != null) return joined;
+    }
+    await File(path).writeAsBytes(wav);
     final rec = SR116Recording(
       id: id,
       recordedAt: recordedAt,
@@ -1135,6 +1141,76 @@ class SR116Service extends ChangeNotifier {
           .catchError((_) {});
     }
     return rec;
+  }
+
+  /// V135+ firmware cuts a long on-ring recording into 5-minute files without
+  /// stopping the mic. If this piece starts where an earlier one ended, and
+  /// that one ended on a 5-minute boundary, append it to the same WAV so the
+  /// session shows as one recording (up to an hour each). Returns the extended recording, or null
+  /// if this piece starts a new one.
+  Future<SR116Recording?> _appendToPrevious(
+      List<int> pcm, Uint8List wav, DateTime recordedAt, String tmpPath) async {
+    const splitSec = 300.0;
+    SR116Recording? prev;
+    for (final r in store.recordings) {
+      if (r.kind != 'ring' || r.durationSec < splitSec - 0.05) continue;
+      // One card per hour, so an all-day session stays browsable.
+      if (r.durationSec > 3600 - 0.05) continue;
+      final over = r.durationSec % splitSec;
+      if (over > 0.05 && over < splitSec - 0.05) continue; // ended mid-file
+      final end = r.recordedAt
+          .add(Duration(milliseconds: (r.durationSec * 1000).round()));
+      // Ring timestamps are whole seconds; allow a little slack per piece.
+      final slack = 2 + (r.durationSec / splitSec).round();
+      if (recordedAt.difference(end).inSeconds.abs() <= slack) {
+        prev = r;
+        break;
+      }
+    }
+    if (prev == null) return null;
+    try {
+      final f = File(prev.wavPath);
+      final oldLen = await f.length();
+      if (oldLen < 44 || wav.length <= 44) return null;
+      final data = Uint8List.sublistView(wav, 44);
+      final raf = await f.open(mode: FileMode.append);
+      await raf.writeFrom(data);
+      await raf.close();
+      // Patch the RIFF and data chunk sizes.
+      final total = oldLen + data.length;
+      final w = await f.open(mode: FileMode.writeOnlyAppend);
+      Uint8List u32(int v) =>
+          Uint8List(4)..buffer.asByteData().setUint32(0, v, Endian.little);
+      await w.setPosition(4);
+      await w.writeFrom(u32(total - 8));
+      await w.setPosition(40);
+      await w.writeFrom(u32(total - 44));
+      await w.close();
+    } catch (e) {
+      debugPrint('SR116 stitch failed: $e');
+      return null;
+    }
+    final addSec = pcm.length / 16000.0;
+    store.extendRecording(prev.id, addSec);
+    debugPrint('SR116 stitched ${addSec.toStringAsFixed(1)} s onto '
+        '${prev.id} -> ${prev.durationSec.toStringAsFixed(1)} s');
+    if (store.autoTranscribe) {
+      // Transcribe only the new piece and add it to the existing text.
+      final id = prev.id;
+      try {
+        await File(tmpPath).writeAsBytes(wav);
+        SR116Transcriber.instance.transcribeWav(tmpPath).then((text) {
+          store.appendTranscript(id, text);
+        }).catchError((_) {}).whenComplete(() async {
+          for (final p in [tmpPath, '$tmpPath.wav']) {
+            try {
+              await File(p).delete();
+            } catch (_) {}
+          }
+        });
+      } catch (_) {}
+    }
+    return prev;
   }
 
   /// Enable/disable the ring's built-in auto heart-rate (all day, every
