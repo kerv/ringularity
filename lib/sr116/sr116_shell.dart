@@ -1814,6 +1814,19 @@ class _SettingsTab extends StatelessWidget {
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   activeThumbColor: _accent,
+                  title: const Text('Ring tap remote (experimental)',
+                      style: Txt.body),
+                  subtitle: Text(
+                      'V132 gestures: 1 tap / 2 taps send media/scroll keys to '
+                      'the phone (Bluetooth HID). 4 taps still records.',
+                      style: Txt.small),
+                  value: context.watch<SR116Store>().tapRemote,
+                  onChanged: (v) => svc.setTapRemote(v),
+                ),
+                const Divider(color: RC.line, height: 1),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  activeThumbColor: _accent,
                   title: const Text('Send push-to-talk to Hermes',
                       style: Txt.body),
                   subtitle: Text(

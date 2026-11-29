@@ -1121,7 +1121,9 @@ class SR116Service extends ChangeNotifier {
     await _write34(sr116SetSportTarget(store.stepGoal));
     await _write34(sr116SetTimeFormat(store.is24h));
     await _write34(sr116SetAuxFunction(
-        wearHand: store.wearHand, brightness: store.ledBrightness));
+        wearHand: store.wearHand,
+        brightness: store.ledBrightness,
+        shortVideo: store.tapRemote));
   }
 
   /// Change a ring setting: store it now, apply immediately if connected
@@ -1136,11 +1138,20 @@ class SR116Service extends ChangeNotifier {
     if (isConnected) await _write34(sr116SetTimeFormat(is24h));
   }
 
+  /// Turn the ring's tap-remote gestures on/off (V132): stored, sent now via
+  /// 0x3B and on every connect via the 0x0D shortVideoControl byte.
+  Future<void> setTapRemote(bool on) async {
+    store.setTapRemote(on);
+    if (isConnected) await _write34(sr116SetTapRemote(on));
+  }
+
   Future<void> setWearHand(int hand) async {
     store.setWearHand(hand);
     if (isConnected) {
       await _write34(sr116SetAuxFunction(
-          wearHand: store.wearHand, brightness: store.ledBrightness));
+          wearHand: store.wearHand,
+        brightness: store.ledBrightness,
+        shortVideo: store.tapRemote));
     }
   }
 

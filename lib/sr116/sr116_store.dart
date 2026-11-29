@@ -116,6 +116,14 @@ class SR116Store extends ChangeNotifier {
   /// (Pairing state + device key live natively in Android Keystore.)
   bool hermesEnabled = false;
   bool _purgeLegacy = false;
+
+  /// V132 tap-remote gestures (shortVideoControl): 1 tap / 2 taps -> HID.
+  bool tapRemote = false;
+  void setTapRemote(bool v) {
+    tapRemote = v;
+    save();
+    notifyListeners();
+  }
   void setHermesEnabled(bool v) {
     hermesEnabled = v;
     save();
@@ -284,6 +292,7 @@ class SR116Store extends ChangeNotifier {
         ringHistCutoff = j['ringCut'] ?? 0;
         ringMicPtt = j['ringMic'] ?? false;
         hermesEnabled = j['hermesOn'] ?? false;
+        tapRemote = j['tapRemote'] ?? false;
         // Gemini integration removed: rewrite the file now so the old Gemini
         // API key/settings don't linger on disk.
         if (j.containsKey('gemKey') || j.containsKey('gemOn')) _purgeLegacy = true;
@@ -333,6 +342,7 @@ class SR116Store extends ChangeNotifier {
         'ringCut': ringHistCutoff,
         'ringMic': ringMicPtt,
         'hermesOn': hermesEnabled,
+        'tapRemote': tapRemote,
         'pairId': pairedRingId,
         'pairName': pairedRingName,
         'appId': _appIdHex,

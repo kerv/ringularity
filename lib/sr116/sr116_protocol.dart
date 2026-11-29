@@ -175,7 +175,8 @@ Uint8List sr116SetTimeFormat(bool is24h) =>
 /// Misc ring settings (0x0D). We only vary wearHand (0=left,1=right) and
 /// brightness; everything else (lift-wrist, DND, reminders) stays neutral since
 /// this ring has no screen/motor. Payload order matches LoraFit's nf7.
-Uint8List sr116SetAuxFunction({int wearHand = 0, int brightness = 100}) =>
+Uint8List sr116SetAuxFunction(
+        {int wearHand = 0, int brightness = 100, bool shortVideo = false}) =>
     sr116BuildPacket(SR116Cmd.auxFunction, data: [
       0, // liftWrist
       0, // vibration
@@ -183,10 +184,15 @@ Uint8List sr116SetAuxFunction({int wearHand = 0, int brightness = 100}) =>
       0, // dndMode
       0, 0, 0, 0, // dnd start/end h:m
       0, // phoneReminder
-      0, // shortVideoControl
+      shortVideo ? 1 : 0, // shortVideoControl = V132 1/2-tap HID gestures
       wearHand & 0xff,
       brightness & 0xff,
     ]);
+
+/// V132: enable/disable the tap-remote gestures (1 tap / 2 taps -> HID).
+/// Same flag as shortVideoControl in 0x0D. Ring replies 0x3B [flag].
+Uint8List sr116SetTapRemote(bool on) =>
+    sr116BuildPacket(0x3B, data: [on ? 1 : 0]);
 
 /// Set the wearer profile the ring uses to compute calories/distance.
 /// gender: 0=female 1=male; unit: 0=metric; height cm; weight kg; age years.
