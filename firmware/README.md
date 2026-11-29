@@ -5,8 +5,8 @@ Dialog-SUOTA-compatible BLE service).
 
 | File | What it is | MD5 |
 |---|---|---|
-| `V137_upload.bin` | **Latest experimental**: V136 + upload wait while recording cut from 200 ms to 50 ms (`0x1000c1e6`). Reports firmware version 137. Not yet tested on a ring. | `62057d2d968276a3eb1cde93bdef2205` |
-| `V136_keepalive.bin` | Experimental, tested: V135 + the second keep-alive limit (15 s while audio is active) raised to 60 s. Reports firmware version 136. | `41f29b741cbb08b5d71a677948f48466` |
+| `V137_upload.bin` | **Latest experimental**: V136 + upload wait while recording cut from 200 ms to 50 ms (`0x1000c1e6`). Reports firmware version 137. Tested: a 5-minute file uploads in 1 min 39 s during a recording (4 min 46 s before), with no audible or measurable audio loss. | `62057d2d968276a3eb1cde93bdef2205` |
+| `V136_keepalive.bin` | Tested: V135 + the second keep-alive limit (15 s while audio is active) raised to 60 s. Reports firmware version 136. | `41f29b741cbb08b5d71a677948f48466` |
 | `V135_split.bin` | Experimental: V134 + gapless 5-minute file splits for long/all-day recording + 60 s keep-alive watchdog. Reports firmware version 135. | `f14946508af0e100ec0270167278d203` |
 | `V134_long.bin` | **Latest stable custom build**: V133 + no 30-minute recording limit (records until storage is full, ~1 h). Reports firmware version 134. | `da61d20c357d252d02e079a30f563540` |
 | `V133_4tap.bin` | Custom build: stock V132 + 4-tap recording toggle. Reports firmware version 133. | `0ced341335bf74af5013130e215f2142` |
