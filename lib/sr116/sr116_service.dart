@@ -290,16 +290,29 @@ class SR116Service extends ChangeNotifier {
     }
     if (_connecting) return false;
     _connecting = true;
+    _connectingSince = DateTime.now();
     try {
-      return await _connectInner();
+      // Every step inside has its own timeout, but a hung platform call
+      // must never block reconnecting for good.
+      return await _connectInner().timeout(const Duration(seconds: 75),
+          onTimeout: () {
+        debugPrint('SR116 connect attempt hung — abandoning it');
+        _set(SR116Status.idle, 'Connect timed out');
+        return false;
+      });
     } finally {
       _connecting = false;
     }
   }
 
+  DateTime _connectingSince = DateTime.fromMillisecondsSinceEpoch(0);
+  int _autoConnectTicks = 0;
+
   Future<bool> _connectInner() async {
     try {
-      await FlutterBluePlus.turnOn();
+      if (FlutterBluePlus.adapterStateNow != BluetoothAdapterState.on) {
+        await FlutterBluePlus.turnOn().timeout(const Duration(seconds: 10));
+      }
     } catch (_) {}
     try {
       await FlutterBluePlus.adapterState
@@ -575,7 +588,17 @@ class SR116Service extends ChangeNotifier {
   }
 
   Future<void> _tryAutoConnect() async {
-    if (!_autoConnect || isConnected || _connecting) return;
+    if (!_autoConnect || isConnected) return;
+    _autoConnectTicks++;
+    if (_connecting) {
+      final age = DateTime.now().difference(_connectingSince).inSeconds;
+      if (_autoConnectTicks % 5 == 0) {
+        debugPrint('SR116 auto-connect waiting on an attempt started '
+            '${age}s ago');
+      }
+      return;
+    }
+    debugPrint('SR116 auto-connect attempt #$_autoConnectTicks');
     if (!store.loaded) {
       // Pairing hasn't loaded from disk yet — wait a beat and let the timer retry.
       return;
@@ -1252,8 +1275,8 @@ class SR116Service extends ChangeNotifier {
   }
 
   /// V135+ firmware cuts a long on-ring recording into 5-minute files without
-  /// stopping the mic. If this piece starts where an earlier one ended, and
-  /// that one ended on a 5-minute boundary, append it to the same file so the
+  /// stopping the mic. If this piece starts where an earlier one ended,
+  /// append it to the same file so the
   /// session shows as one recording (up to an hour each). Returns the
   /// extended recording, or null if this piece starts a new one.
   Future<SR116Recording?> _appendToPrevious(
@@ -1262,11 +1285,11 @@ class SR116Service extends ChangeNotifier {
     SR116Recording? prev;
     for (final r in store.recordings) {
       if (r.kind != 'ring' || !r.wavPath.endsWith('.ogg')) continue;
-      if (r.durationSec < splitSec - 0.05) continue;
       // One card per hour, so an all-day session stays browsable.
       if (r.durationSec > 3600 - 0.05) continue;
-      final over = r.durationSec % splitSec;
-      if (over > 0.05 && over < splitSec - 0.05) continue; // ended mid-file
+      // No "ended on a 5-minute boundary" test: V139 also cuts a file early
+      // when it reaches the end of the ring's storage. A piece that starts
+      // exactly where another ended is a continuation.
       final end = r.recordedAt
           .add(Duration(milliseconds: (r.durationSec * 1000).round()));
       // Ring timestamps are whole seconds; allow a little slack per piece.
