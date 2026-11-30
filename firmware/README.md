@@ -74,6 +74,18 @@ V135 missed a second watchdog limit: 15 s while audio is active
 (`0x1000a632`). An upload was cancelled 16 s after the app's last ping.
 V136 raises it to 60 s as well; on V135 the app pings every 6 s.
 
+### Battery while recording, and a failed experiment
+
+Recording costs about 12% of the battery per hour whether or not a phone is
+connected (measured with the link down for most of an hour), so the cost is
+the microphone, clock and encoder, not the radio. Idle while connected is
+about 2% per hour.
+
+Stock firmware raises the system clock when a recording starts ("voice start
+clk=48M", index 2 at `0x10017d26`). `tools/patch_v138_clk24.py` kept it at
+the normal clock (index 1): recordings then fail to start. No V138 image is
+provided.
+
 Nothing on the boot path is touched. Do not place code at the end of the app
 image: `0x1003be00` onward is a data/config block, not padding.
 
