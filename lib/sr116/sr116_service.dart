@@ -464,6 +464,7 @@ class SR116Service extends ChangeNotifier {
 
   bool _autoConnect = false;
   Timer? _reconnectTimer;
+  Timer? _quickRetryTimer;
   Timer? _autoSyncTimer;
   Timer? _activityPollTimer;
   Timer? _heartbeatTimer;
@@ -731,10 +732,18 @@ class SR116Service extends ChangeNotifier {
     _notify = null;
     _set(SR116Status.idle, 'Disconnected');
     if (_autoConnect) {
-      _reconnectTimer?.cancel();
-      _reconnectTimer = Timer(const Duration(seconds: 4), () {
+      // One quick retry. This must NOT replace _reconnectTimer: that is the
+      // repeating 12 s retry, and cancelling it here meant a single failed
+      // retry left the app disconnected for good.
+      _quickRetryTimer?.cancel();
+      _quickRetryTimer = Timer(const Duration(seconds: 4), () {
         if (_autoConnect && !isConnected) connect();
       });
+      if (_reconnectTimer == null || !_reconnectTimer!.isActive) {
+        _reconnectTimer = Timer.periodic(const Duration(seconds: 12), (_) {
+          _tryAutoConnect();
+        });
+      }
     }
   }
 

@@ -45,6 +45,46 @@ class SR116Activity {
       DateTime.fromMillisecondsSinceEpoch(j['t'] ?? 0));
 }
 
+/// Whisper sometimes gets stuck on silence or noise and repeats one phrase
+/// many times. Collapse any run of 3+ identical consecutive phrases (1 to 16
+/// words; 4+ for a single word) down to one.
+String collapseRepeats(String text) {
+  final words = text.split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
+  if (words.length < 4) return text.trim();
+  final key = [
+    for (final w in words)
+      w.toLowerCase().replaceAll(RegExp(r'[^\p{L}\p{N}]', unicode: true), '')
+  ];
+  final out = <String>[];
+  var i = 0;
+  while (i < words.length) {
+    var collapsed = false;
+    for (var n = 16; n >= 1; n--) {
+      if (i + 2 * n > words.length) continue;
+      var reps = 1;
+      while (i + (reps + 1) * n <= words.length) {
+        var same = true;
+        for (var k = 0; k < n; k++) {
+          if (key[i + k] != key[i + reps * n + k]) {
+            same = false;
+            break;
+          }
+        }
+        if (!same) break;
+        reps++;
+      }
+      if (reps >= (n == 1 ? 4 : 3)) {
+        out.addAll(words.sublist(i, i + n));
+        i += reps * n;
+        collapsed = true;
+        break;
+      }
+    }
+    if (!collapsed) out.add(words[i++]);
+  }
+  return out.join(' ');
+}
+
 class SR116Recording {
   SR116Recording({
     required this.id,
@@ -311,6 +351,11 @@ class SR116Store extends ChangeNotifier {
           ..clear()
           ..addAll((j['recordings'] as List? ?? [])
               .map((e) => SR116Recording.fromJson(e)));
+        // Clean up repeated-phrase loops in transcripts saved by older builds.
+        for (final r in recordings) {
+          final t = r.transcript;
+          if (t != null && t.length > 40) r.transcript = collapseRepeats(t);
+        }
         heartRate
           ..clear()
           ..addAll(
@@ -543,7 +588,8 @@ class SR116Store extends ChangeNotifier {
     if (text.trim().isEmpty) return;
     final r = recordings.firstWhere((x) => x.id == id);
     final cur = r.transcript ?? '';
-    r.transcript = cur.isEmpty ? text : '$cur $text';
+    final add = collapseRepeats(text);
+    r.transcript = cur.isEmpty ? add : '$cur $add';
     r.language ??= 'auto';
     save();
     notifyListeners();
@@ -551,7 +597,7 @@ class SR116Store extends ChangeNotifier {
 
   void setTranscript(String id, String text, String? lang) {
     final r = recordings.firstWhere((x) => x.id == id);
-    r.transcript = text;
+    r.transcript = collapseRepeats(text);
     r.language = lang;
     save();
   }

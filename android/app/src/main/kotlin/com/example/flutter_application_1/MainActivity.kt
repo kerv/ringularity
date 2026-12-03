@@ -111,6 +111,48 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "ringularity/files")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    // Copy a private file into the public Downloads/Ringularity folder.
+                    "saveToDownloads" -> {
+                        val path = call.argument<String>("path")
+                        val name = call.argument<String>("name")
+                        val mime = call.argument<String>("mime") ?: "application/octet-stream"
+                        if (path == null || name == null) {
+                            result.error("ARG", "path and name required", null)
+                            return@setMethodCallHandler
+                        }
+                        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                            result.error("OS", "Needs Android 10 or newer", null)
+                            return@setMethodCallHandler
+                        }
+                        Thread {
+                            try {
+                                val values = android.content.ContentValues().apply {
+                                    put(android.provider.MediaStore.Downloads.DISPLAY_NAME, name)
+                                    put(android.provider.MediaStore.Downloads.MIME_TYPE, mime)
+                                    put(android.provider.MediaStore.Downloads.RELATIVE_PATH, "Download/Ringularity")
+                                    put(android.provider.MediaStore.Downloads.IS_PENDING, 1)
+                                }
+                                val uri = contentResolver.insert(
+                                    android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                                    ?: throw java.io.IOException("could not create the file")
+                                contentResolver.openOutputStream(uri).use { out ->
+                                    java.io.File(path).inputStream().use { it.copyTo(out!!) }
+                                }
+                                values.clear()
+                                values.put(android.provider.MediaStore.Downloads.IS_PENDING, 0)
+                                contentResolver.update(uri, values, null, null)
+                                runOnUiThread { result.success("Download/Ringularity/$name") }
+                            } catch (e: Exception) {
+                                runOnUiThread { result.error("IO", e.message, null) }
+                            }
+                        }.start()
+                    }
+                    else -> result.notImplemented()
+                }
+            }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "ringularity/bgsync")
             .setMethodCallHandler { call, result ->
                 when (call.method) {

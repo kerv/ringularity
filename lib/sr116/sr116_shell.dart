@@ -7,6 +7,7 @@ import 'dart:math';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:provider/provider.dart';
 
 import 'sr116_theme.dart';
@@ -444,6 +445,59 @@ class _RecordingCardState extends State<_RecordingCard> {
     );
   }
 
+  static const _files = MethodChannel('ringularity/files');
+
+  /// "2026-12-03 11.06 ring recording" — safe as a file name.
+  String _exportName() {
+    final d = widget.rec.recordedAt;
+    return '${d.year}-${_2(d.month)}-${_2(d.day)} ${_2(d.hour)}.${_2(d.minute)} '
+        'ring recording';
+  }
+
+  Future<void> _onMenu(String action) async {
+    final r = widget.rec;
+    final store = context.read<SR116Store>();
+    final messenger = ScaffoldMessenger.of(context);
+    void say(String m) => messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(m)));
+    final ext = r.wavPath.endsWith('.ogg') ? 'ogg' : 'wav';
+    final mime = ext == 'ogg' ? 'audio/ogg' : 'audio/wav';
+    try {
+      switch (action) {
+        case 'copy':
+          await Clipboard.setData(ClipboardData(text: r.transcript ?? ''));
+          say('Transcript copied');
+        case 'save':
+          final name = _exportName();
+          final saved = await _files.invokeMethod<String>('saveToDownloads',
+              {'path': r.wavPath, 'name': '$name.$ext', 'mime': mime});
+          var extra = '';
+          if (r.transcript != null && r.transcript!.isNotEmpty) {
+            final tmp = File('${Directory.systemTemp.path}/$name.txt');
+            await tmp.writeAsString(r.transcript!);
+            await _files.invokeMethod<String>('saveToDownloads',
+                {'path': tmp.path, 'name': '$name.txt', 'mime': 'text/plain'});
+            try {
+              await tmp.delete();
+            } catch (_) {}
+            extra = ' (with transcript)';
+          }
+          say('Saved to $saved$extra');
+        case 'share':
+          await SharePlus.instance.share(ShareParams(
+            files: [XFile(r.wavPath, mimeType: mime, name: '${_exportName()}.$ext')],
+            text: r.transcript,
+          ));
+        case 'delete':
+          if (_isActive) await _player.stop();
+          await store.deleteRecording(r);
+      }
+    } catch (e) {
+      say('Could not ${action == 'save' ? 'save' : action}: $e');
+    }
+  }
+
   Future<void> _transcribe() async {
     final store = context.read<SR116Store>();
     final messenger = ScaffoldMessenger.of(context);
@@ -540,11 +594,22 @@ class _RecordingCardState extends State<_RecordingCard> {
                       : const Icon(Icons.subtitles_outlined, color: RC.muted),
                   onPressed: _transcribing ? null : _transcribe,
                 ),
-                IconButton(
-                  icon: const Icon(Icons.delete_outline_rounded,
-                      color: RC.faint),
-                  onPressed: () =>
-                      context.read<SR116Store>().deleteRecording(r),
+                PopupMenuButton<String>(
+                  icon: const Icon(Icons.more_vert_rounded, color: RC.muted),
+                  color: RC.cardHi,
+                  onSelected: _onMenu,
+                  itemBuilder: (_) => [
+                    if (r.transcript != null && r.transcript!.isNotEmpty)
+                      const PopupMenuItem(
+                          value: 'copy', child: Text('Copy transcript')),
+                    const PopupMenuItem(
+                        value: 'save', child: Text('Save to Downloads')),
+                    const PopupMenuItem(value: 'share', child: Text('Share…')),
+                    const PopupMenuItem(
+                        value: 'delete',
+                        child: Text('Delete',
+                            style: TextStyle(color: RC.heart))),
+                  ],
                 ),
               ]),
               if (_isActive) _seekBar(),
