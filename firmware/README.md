@@ -5,7 +5,7 @@ Dialog-SUOTA-compatible BLE service).
 
 | File | What it is | MD5 |
 |---|---|---|
-| `V139_wrap.bin` | **Latest experimental**: V137 + a recording continues past the end of the audio storage by starting the next file at the beginning (if those files were already uploaded). Reports firmware version 139. Not yet tested on a ring. | `1b6754b5ea4edec5ba10f7019833dcff` |
+| `V139_wrap.bin` | **Latest experimental**: V137 + a recording continues past the end of the audio storage by starting the next file at the beginning (if those files were already uploaded). Reports firmware version 139. Tested: two recordings ran past the 60-minute storage limit (62:55 and 63:35) with every piece synced. One unexplained stop was seen on this build, during a recording in which the ring was also held for push-to-talk; the app now ignores holds while the ring records. | `1b6754b5ea4edec5ba10f7019833dcff` |
 | `V137_upload.bin` | Tested: V136 + upload wait while recording cut from 200 ms to 50 ms (`0x1000c1e6`). Reports firmware version 137. Tested: a 5-minute file uploads in 1 min 39 s during a recording (4 min 46 s before), with no audible or measurable audio loss. | `62057d2d968276a3eb1cde93bdef2205` |
 | `V136_keepalive.bin` | Tested: V135 + the second keep-alive limit (15 s while audio is active) raised to 60 s. Reports firmware version 136. | `41f29b741cbb08b5d71a677948f48466` |
 | `V135_split.bin` | Experimental: V134 + gapless 5-minute file splits for long/all-day recording + 60 s keep-alive watchdog. Reports firmware version 135. | `f14946508af0e100ec0270167278d203` |
