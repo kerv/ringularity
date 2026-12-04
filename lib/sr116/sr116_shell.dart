@@ -1975,17 +1975,8 @@ class _SettingsTab extends StatelessWidget {
               ]),
             ),
             const SizedBox(height: 14),
-            if (svc.isConnected)
-              FilledButton.tonalIcon(
-                style: FilledButton.styleFrom(
-                    backgroundColor: _accent.withValues(alpha: 0.12),
-                    foregroundColor: _accent,
-                    minimumSize: const Size.fromHeight(48)),
-                onPressed: () => svc.blinkLed(4),
-                icon: const Icon(Icons.lightbulb_outline_rounded),
-                label: const Text('Flash LED (find ring)'),
-              ),
-            if (svc.isConnected) const SizedBox(height: 14),
+            const _FindRingCard(),
+            const SizedBox(height: 14),
             if (svc.isConnected)
               FilledButton.tonalIcon(
                 style: FilledButton.styleFrom(
@@ -3058,4 +3049,130 @@ class _BatteryPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _BatteryPainter old) => old.pts != pts;
+}
+
+
+// ------------------------------------------------------------ find my ring
+class _FindRingCard extends StatelessWidget {
+  const _FindRingCard();
+
+  @override
+  Widget build(BuildContext context) {
+    final svc = context.watch<SR116Service>();
+    final on = svc.findMode;
+    final rssi = svc.findRssi;
+    final seen = svc.findSeenAt;
+    final age = seen == null ? null : DateTime.now().difference(seen).inSeconds;
+    final fresh = age != null && age <= 6;
+    String hint;
+    if (rssi == null || !fresh) {
+      hint = 'No signal — keep moving around';
+    } else if (rssi >= -55) {
+      hint = 'Very close — within arm\'s reach';
+    } else if (rssi >= -68) {
+      hint = 'Close — a metre or two';
+    } else if (rssi >= -80) {
+      hint = 'Same room';
+    } else {
+      hint = 'Far, or behind something';
+    }
+    // -100 dBm (nothing) .. -40 dBm (touching)
+    final level =
+        (rssi == null || !fresh) ? 0.0 : ((rssi + 100) / 60).clamp(0.0, 1.0);
+    return RCard(
+      padding: const EdgeInsets.all(16),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          const Icon(Icons.travel_explore_rounded, color: _accent),
+          const SizedBox(width: 12),
+          const Expanded(child: Text('Find my ring', style: Txt.h2)),
+          Switch(
+              value: on,
+              activeThumbColor: _accent,
+              onChanged: (v) => svc.setFindMode(v)),
+        ]),
+        if (on) ...[
+          const SizedBox(height: 8),
+          Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+            Text(rssi == null || !fresh ? '—' : '$rssi',
+                style: Txt.h2.copyWith(fontSize: 44)),
+            const SizedBox(width: 6),
+            Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Text('dBm', style: Txt.small)),
+            const Spacer(),
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Text(
+                  svc.findFlashing
+                      ? 'Flashing the LED…'
+                      : (fresh ? 'Live' : 'Listening…'),
+                  style: Txt.small.copyWith(
+                      color: fresh || svc.findFlashing
+                          ? RC.readiness
+                          : RC.muted)),
+            ),
+          ]),
+          const SizedBox(height: 6),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(6),
+            child: LinearProgressIndicator(
+                value: level,
+                minHeight: 12,
+                color: _accent,
+                backgroundColor: RC.line),
+          ),
+          const SizedBox(height: 10),
+          Text(hint, style: Txt.body),
+          const SizedBox(height: 4),
+          Text('A number closer to zero means closer. The ring is '
+              'disconnected while this is on.',
+              style: Txt.small),
+          if (!fresh) ...[
+            const SizedBox(height: 10),
+            Text(
+                'No signal? The ring only broadcasts when nothing is connected '
+                'to it, and Android keeps it connected as an input device. '
+                'Open Bluetooth settings, tap the ring and turn "Input '
+                'device" off, then come back. Turn it on again afterwards '
+                'for tap gestures.',
+                style: Txt.small.copyWith(color: RC.text)),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                  foregroundColor: _accent,
+                  minimumSize: const Size.fromHeight(44)),
+              onPressed: () => const MethodChannel('ringularity/system')
+                  .invokeMethod('bluetoothSettings'),
+              icon: const Icon(Icons.bluetooth_searching_rounded),
+              label: const Text('Open Bluetooth settings'),
+            ),
+          ],
+          const SizedBox(height: 10),
+          OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(
+                foregroundColor: _accent,
+                minimumSize: const Size.fromHeight(44)),
+            onPressed: svc.findFlashing ? null : () => svc.findFlash(),
+            icon: const Icon(Icons.lightbulb_outline_rounded),
+            label: Text(svc.findFlashing
+                ? 'Connecting and flashing…'
+                : 'Flash the LED now'),
+          ),
+          const SizedBox(height: 4),
+          Text(
+              'Readings: ${svc.findReadings}'
+              '${age == null ? '' : ' · last ${age}s ago'}',
+              style: Txt.small.copyWith(color: RC.faint)),
+        ] else
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(
+                'Shows how strong the ring\'s signal is and flashes its LED '
+                'whenever it connects.',
+                style: Txt.small),
+          ),
+      ]),
+    );
+  }
 }

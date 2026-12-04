@@ -111,6 +111,18 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "ringularity/system")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "bluetoothSettings" -> {
+                        try {
+                            startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+                            result.success(true)
+                        } catch (e: Exception) { result.error("INTENT", e.message, null) }
+                    }
+                    else -> result.notImplemented()
+                }
+            }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "ringularity/files")
             .setMethodCallHandler { call, result ->
                 when (call.method) {

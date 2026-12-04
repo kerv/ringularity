@@ -131,7 +131,7 @@ class SR116Service extends ChangeNotifier {
 
   /// While the ring is recording, automatic sync waits until this many
   /// finished 5-minute files are waiting, then pulls them in one go.
-  static const int recordingBatchFiles = 4;
+  static const int recordingBatchFiles = 1; // TEMP for the V139 stop test (normally 4)
 
   /// Flash the ring's green LED [times] times (the SR116 has no motor, so this
   /// is the only user-facing feedback channel — connect, sync-done, find-ring).
@@ -139,6 +139,110 @@ class SR116Service extends ChangeNotifier {
     try {
       await _write34(sr116BlinkLed(times));
     } catch (_) {}
+  }
+
+  // ------------------------------------------------------------ find ring
+  bool findMode = false;
+  int? findRssi; // dBm, latest reading
+  DateTime? findSeenAt;
+  DateTime? _findLastStamp;
+  int findReadings = 0;
+  Timer? _findTimer;
+  StreamSubscription<List<ScanResult>>? _findScanSub;
+
+  /// Hot-and-cold finder. Android never delivers a signal reading for a
+  /// connected ring on this phone (readRssi gets no callback), and while the
+  /// phone is trying to connect it swallows the ring's broadcasts. So find
+  /// mode disconnects, pauses auto-connect and just listens: every broadcast
+  /// from the ring gives a fresh signal strength. [findFlash] connects
+  /// briefly to flash the LED once you are close.
+  Future<void> setFindMode(bool on) async {
+    if (on == findMode) return;
+    findMode = on;
+    _findTimer?.cancel();
+    await _findScanSub?.cancel();
+    _findScanSub = null;
+    try {
+      await FlutterBluePlus.stopScan();
+    } catch (_) {}
+    if (!on) {
+      notifyListeners();
+      _tryAutoConnect();
+      return;
+    }
+    findRssi = null;
+    findSeenAt = null;
+    _findLastStamp = null;
+    findReadings = 0;
+    notifyListeners();
+    // A connect that is already under way would finish after our disconnect
+    // and leave the ring connected (and silent). Let it finish first.
+    for (var i = 0; i < 60 && _connecting; i++) {
+      await Future.delayed(const Duration(milliseconds: 500));
+    }
+    await disconnect();
+    await _startFindScan();
+    // Repaint once a second so "last seen Ns ago" keeps counting.
+    _findTimer = Timer.periodic(
+        const Duration(seconds: 1), (_) => notifyListeners());
+  }
+
+
+
+  Future<void> _startFindScan() async {
+    final id = store.pairedRingId;
+    final name = store.pairedRingName;
+    await _findScanSub?.cancel();
+    _findScanSub = FlutterBluePlus.onScanResults.listen((rs) {
+      for (final r in rs) {
+        final n = r.device.platformName.isNotEmpty
+            ? r.device.platformName
+            : r.advertisementData.advName;
+        if (r.device.remoteId.str == id || (name != null && n == name)) {
+          // The stream re-emits its whole list whenever ANY device is heard;
+          // only a new timestamp is a new sighting of the ring.
+          if (_findLastStamp != null && !r.timeStamp.isAfter(_findLastStamp!)) {
+            continue;
+          }
+          _findLastStamp = r.timeStamp;
+          findRssi = r.rssi;
+          findSeenAt = r.timeStamp;
+          findReadings++;
+          debugPrint('SR116 FIND scan rssi=${r.rssi} ($n)');
+          notifyListeners();
+        }
+      }
+    });
+    try {
+      await FlutterBluePlus.startScan(
+          continuousUpdates: true, androidScanMode: AndroidScanMode.lowLatency);
+    } catch (e) {
+      debugPrint('SR116 find scan failed: $e');
+    }
+  }
+
+  bool findFlashing = false;
+
+  /// Connect, flash the LED for a few seconds, then go back to listening.
+  Future<void> findFlash() async {
+    if (!findMode || findFlashing) return;
+    findFlashing = true;
+    notifyListeners();
+    try {
+      await FlutterBluePlus.stopScan();
+    } catch (_) {}
+    try {
+      if (await connect()) {
+        for (var i = 0; i < 4 && isConnected; i++) {
+          await blinkLed(4);
+          await Future.delayed(const Duration(milliseconds: 1500));
+        }
+      }
+    } catch (_) {}
+    await disconnect();
+    findFlashing = false;
+    if (findMode) await _startFindScan();
+    notifyListeners();
   }
 
   // transfer/measure coordination
@@ -292,14 +396,18 @@ class SR116Service extends ChangeNotifier {
     _connecting = true;
     _connectingSince = DateTime.now();
     try {
-      // Every step inside has its own timeout, but a hung platform call
-      // must never block reconnecting for good.
-      return await _connectInner().timeout(const Duration(seconds: 75),
-          onTimeout: () {
-        debugPrint('SR116 connect attempt hung — abandoning it');
-        _set(SR116Status.idle, 'Connect timed out');
+      // (find mode keeps the ring disconnected unless it is flashing the LED)
+      // No outer timeout here: one was tried and it fired while a slow but
+      // successful connect was still finishing, marked the link idle and
+      // let a second connect run on top of the first (duplicate listeners,
+      // dropped connections). Every step inside has its own timeout.
+      final ok = await _connectInner();
+      if (ok && findMode && !findFlashing) {
+        // Find mode was switched on while this was connecting.
+        await disconnect();
         return false;
-      });
+      }
+      return ok;
     } finally {
       _connecting = false;
     }
@@ -490,6 +598,13 @@ class SR116Service extends ChangeNotifier {
       await syncSleep();
       await syncHealthHistory();
       store.markSynced();
+      try {
+        final sw = Stopwatch()..start();
+        final r = await _device?.readRssi(timeout: 8);
+        debugPrint('SR116 link rssi=$r (read took ${sw.elapsedMilliseconds} ms)');
+      } catch (e) {
+        debugPrint('SR116 link rssi read failed: $e');
+      }
       if (!_pttActive && !_syncingRecordings && !flashing) {
         await _setLinkFast(false);
       }
@@ -589,7 +704,7 @@ class SR116Service extends ChangeNotifier {
   }
 
   Future<void> _tryAutoConnect() async {
-    if (!_autoConnect || isConnected) return;
+    if (!_autoConnect || isConnected || findMode) return;
     _autoConnectTicks++;
     if (_connecting) {
       final age = DateTime.now().difference(_connectingSince).inSeconds;
@@ -737,7 +852,7 @@ class SR116Service extends ChangeNotifier {
       // retry left the app disconnected for good.
       _quickRetryTimer?.cancel();
       _quickRetryTimer = Timer(const Duration(seconds: 4), () {
-        if (_autoConnect && !isConnected) connect();
+        if (_autoConnect && !isConnected && !findMode) connect();
       });
       if (_reconnectTimer == null || !_reconnectTimer!.isActive) {
         _reconnectTimer = Timer.periodic(const Duration(seconds: 12), (_) {
