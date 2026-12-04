@@ -290,6 +290,7 @@ class SR116Service extends ChangeNotifier {
   DateTime? _holdAt;
   final List<String> _pttRaw = []; // "ms cmd tot cur hex" per packet in a hold
   bool _pttActive = false;
+  bool _holdIgnored = false;
   bool get isPushToTalkRecording => _pttActive;
   final Map<int, int> _pttCmdCounts = {}; // packets seen per cmd during a hold
 
@@ -942,6 +943,18 @@ class SR116Service extends ChangeNotifier {
         case 0x28: // press-and-hold gesture: [01]=down/start, [02]=up/release
           if (p.data.isNotEmpty && (p.data[0] == 1 || p.data[0] == 2)) {
             final down = p.data[0] == 1;
+            // While the ring is recording to its own storage (4 taps), a
+            // hold must not start push-to-talk: answering it asks the ring
+            // to switch its microphone to live streaming mid-recording.
+            if (down && isRecording == true) {
+              _holdIgnored = true;
+              debugPrint('SR116 hold ignored: ring is recording');
+              break;
+            }
+            if (!down && _holdIgnored) {
+              _holdIgnored = false;
+              break;
+            }
             if (down && ringMicPtt && !_pttActive) {
               // Must land within 500 ms of the hold: bypass the write queue and
               // use write-without-response (33f3 props 0x0c allow it).
@@ -1178,6 +1191,11 @@ class SR116Service extends ChangeNotifier {
     } catch (_) {}
     debugPrint('SR116 file count = $fileCount');
 
+    // Keep the recording flag current even when no file is finished yet
+    // (the ring does not announce a recording started with 4 taps).
+    if (auto && fileCount == 0) {
+      await _write34(sr116QueryAudioState());
+    }
     // Nothing stored — don't sit through the long transfer wait.
     if (fileCount == 0) {
       _stalledFilePending = false;
