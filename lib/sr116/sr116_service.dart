@@ -131,7 +131,7 @@ class SR116Service extends ChangeNotifier {
 
   /// While the ring is recording, automatic sync waits until this many
   /// finished 5-minute files are waiting, then pulls them in one go.
-  static const int recordingBatchFiles = 1; // TEMP for the V139 stop test (normally 4)
+  static const int recordingBatchFiles = 4;
 
   /// Flash the ring's green LED [times] times (the SR116 has no motor, so this
   /// is the only user-facing feedback channel — connect, sync-done, find-ring).
